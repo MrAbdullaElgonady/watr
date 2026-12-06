@@ -1,0 +1,6 @@
+node_modules/
+shot*.png
+preview*.png
+*.log
+*.keystore
+*.jks
