@@ -103,9 +103,43 @@ P.prefsSet = function (patch) {
 };
 
 /* ---- مكتبة الوسائط ---- */
+/* قراءة المكتبة غير متزامنة: الجسر بيرجع فورًا والنتيجة تيجي على onNative */
+let _scanWaiters = [];
+function nativeScan() {
+  return new Promise(function (resolve, reject) {
+    const done = function (list, err) { err ? reject(new Error(err)) : resolve(list || []); };
+    _scanWaiters.push(done);
+    setTimeout(function () {
+      const i = _scanWaiters.indexOf(done);
+      if (i >= 0) { _scanWaiters.splice(i, 1); reject(new Error('انتهت مهلة قراءة المكتبة (45 ثانية)')); }
+    }, 45000);
+    try { WatrNative.scanAsync(); } catch (e) {
+      const i = _scanWaiters.indexOf(done); if (i >= 0) _scanWaiters.splice(i, 1); reject(e);
+    }
+  });
+}
+function flushScan(list, err) {
+  const ws = _scanWaiters.slice(); _scanWaiters.length = 0;
+  ws.forEach(function (fn) { try { fn(list, err); } catch (e) { } });
+}
+function permMissing() { try { const p = P.perm(); return !!p && p.media === false; } catch (e) { return false; } }
+function fatalBar(msg) {
+  try {
+    let b = document.getElementById('fatal');
+    if (!b) { b = document.createElement('div'); b.id = 'fatal'; b.className = 'fatal'; document.body.appendChild(b); }
+    b.textContent = String(msg);
+  } catch (e) { }
+}
+window.addEventListener('error', function (ev) {
+  fatalBar('خطأ في الواجهة: ' + (ev.message || (ev.error && ev.error.message) || 'غير معروف'));
+});
+window.addEventListener('unhandledrejection', function (ev) {
+  const r = ev.reason; fatalBar('خطأ: ' + ((r && r.message) || r || 'غير معروف'));
+});
+
 P.scan = function () {
   try {
-    if (IS_NATIVE) return JSON.parse(WatrNative.scan() || '[]');
+    if (IS_NATIVE) return nativeScan();
     if (IS_DESK) return window.watrDesktop.scan().then(r => JSON.parse(r));
   } catch (e) { S.bootError = String(e && e.message || e); }
   return demoScan();
@@ -443,6 +477,12 @@ function render() {
 
 function homeHTML() {
   const items = S.items;
+  if (!items.length && permMissing()) {
+    return '<div class="view">' + emptyHTML('محتاج إذن الملفات',
+      'وتر مش قادر يقرأ ملفات الجهاز. اضغط الزر تحت واسمح بالوصول للملفات، وبعدها هيلاقي مقاطعك لوحده.',
+      '<button class="btn primary" data-act="grantmedia">' + icon('folder', 'sm') + ' اسمح بالوصول للملفات</button>' +
+      '<button class="btn ghost" data-act="rescan">' + icon('refresh', 'sm') + ' حاول تاني</button>') + '</div>';
+  }
   if (!items.length) {
     return '<div class="view">' + emptyHTML('مكتبتك فاضية',
       'لسه مفيش مقاطع صوت أو فيديو. اضغط تحديث المكتبة، أو اختار مجلد من جهازك ووتر هيلاقي الملفات لوحده.',
@@ -1224,6 +1264,7 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'rescan': rescan(); break;
+    case 'grantmedia': P.openSettings('media'); break;
     case 'pickfolder': P.pickFolder(); break;
     case 'browse': S.crumbs = [{ name: 'التخزين', path: '' }]; S.screen = 'folder'; render(); break;
     case 'dir': S.crumbs = S.crumbs.concat([{ name: d.name, path: d.path }]); render(); el('#screens').scrollTop = 0; break;
@@ -1296,17 +1337,20 @@ function applyTheme() {
 }
 function rescan() {
   toast('بندوّر على الملفات…');
-  setTimeout(() => {
-    Promise.resolve(P.scan()).then(list => {
-      const items = Array.isArray(list) ? list : [];
-      S.items = items;
-      S.byId = new Map();
-      items.forEach(i => S.byId.set(i.id, i));
-      if (!S.ready) { S.ready = true; }
-      render();
-      toast(items.length ? num(items.length) + ' ملف في المكتبة' : 'مفيش ملفات — اختار مجلد أو اسمح بالوصول للملفات');
-    }).catch(() => { S.items = []; render(); toast('حصلت مشكلة في قراءة المكتبة'); });
-  }, 120);
+  Promise.resolve(P.scan()).then(function (list) {
+    const items = Array.isArray(list) ? list : [];
+    S.items = items;
+    S.byId = new Map();
+    items.forEach(function (i) { S.byId.set(i.id, i); });
+    S.bootError = ''; S.ready = true;
+    render();
+    toast(items.length ? num(items.length) + ' ملف في المكتبة'
+      : (permMissing() ? 'محتاج إذن الملفات عشان نلاقي مقاطعك' : 'مفيش ملفات — اختار مجلد أو اسمح بالوصول للملفات'));
+  }).catch(function (err) {
+    S.bootError = String((err && err.message) || err || 'مشكلة غير معروفة');
+    S.ready = true; render();
+    fatalBar('قراءة المكتبة فشلت: ' + S.bootError);
+  });
 }
 
 window.WatrUI = {
@@ -1316,7 +1360,8 @@ window.WatrUI = {
       if (e.type === 'state') { S.pos = e.pos || 0; S.dur = e.dur || 0; S.isPlaying = !!e.playing; paintProgress(); paintPlayState(); }
       else if (e.type === 'track') { S.qi = e.index || 0; S.playing = S.queue[S.qi] || null; S.pos = 0; renderMini(); paintPlayState(); }
       else if (e.type === 'sleep') { Engine.pause(); toast('مؤقت النوم: وقفنا التشغيل'); }
-      else if (e.type === 'perm') { render(); }
+      else if (e.type === 'perm') { render(); rescan(); }
+      else if (e.type === 'scan') { flushScan(e.list, e.error); }
       else if (e.type === 'intent') { openIntent(e.uri, e.mime); }
       else if (e.type === 'back') { handleBack(); }
     } catch (err) { }
