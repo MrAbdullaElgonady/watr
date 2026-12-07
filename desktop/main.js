@@ -4,10 +4,33 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
+const { Readable } = require('stream');
+
+const MIME = {
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', m4b: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav',
+  ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', wma: 'audio/x-ms-wma',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
+  avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', ts: 'video/mp2t', mpg: 'video/mpeg',
+  mpeg: 'video/mpeg', '3gp': 'video/3gpp'
+};
+function mimeOf(p) {
+  const e = (p.split('.').pop() || '').toLowerCase();
+  return MIME[e] || 'application/octet-stream';
+}
 
 const AUDIO = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'flac', 'opus', 'wma', 'm4b'];
 const VIDEO = ['mp4', 'mkv', 'webm', 'avi', 'mov', 'm4v', 'wmv', 'flv', 'ts', 'mpg', 'mpeg', '3gp'];
 const MAX_FILES = 6000;
+
+// أي استثناء في العملية الرئيسية ما يطلعش رسالة خطأ للمستخدم، يتكتب في ملف لوج بدالها.
+function logLine(msg) {
+  try {
+    const f = path.join(app.getPath('userData'), 'watr-error.log');
+    fs.appendFileSync(f, new Date().toISOString() + ' ' + msg + '\n');
+  } catch (e) { }
+}
+process.on('uncaughtException', (e) => { logLine('uncaught: ' + (e && e.stack || e)); });
+process.on('unhandledRejection', (e) => { logLine('rejection: ' + (e && e.stack || e)); });
 
 let win = null;
 let prefsFile = null;
@@ -75,9 +98,13 @@ function walk(dir, depth, out) {
   }
 }
 
-ipcMain.handle('media:scan', () => {
+ipcMain.handle('media:scan', async () => {
   const out = [];
-  roots().forEach(r => walk(r.path, 0, out));
+  for (const r of roots()) {
+    try { walk(r.path, 0, out); } catch (e) { logLine('scan ' + r.path + ': ' + e); }
+    // نفسح فرصة للواجهة تتنفس عشان الويندوز ما يقولش Not Responding
+    await new Promise((res) => setImmediate(res));
+  }
   return JSON.stringify(out);
 });
 
@@ -170,6 +197,9 @@ function createWindow() {
     }
   });
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  win.webContents.on('render-process-gone', (_e, d) => { logLine('renderer gone: ' + JSON.stringify(d)); });
+  win.webContents.on('preload-error', (_e, p2, err) => { logLine('preload ' + p2 + ': ' + err); });
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => { logLine('did-fail-load ' + code + ' ' + desc + ' ' + url); });
   win.on('closed', () => { win = null; });
 }
 
@@ -179,9 +209,38 @@ app.whenReady().then(() => {
     try {
       const u = new URL(req.url);
       const p = decodeURIComponent(u.pathname.replace(/^\//, ''));
-      if (!fs.existsSync(p)) return new Response('missing', { status: 404 });
-      return net.fetch(pathToFileURL(p).toString(), { headers: req.headers });
+      let st = null;
+      try { st = fs.statSync(p); } catch (e) { st = null; }
+      if (!st || !st.isFile()) return new Response('missing', { status: 404 });
+      const type = mimeOf(p);
+      const total = st.size;
+      if (req.method === 'HEAD') {
+        return new Response(null, { status: 200, headers: { 'Content-Type': type, 'Content-Length': String(total), 'Accept-Ranges': 'bytes' } });
+      }
+      const range = req.headers.get('range');
+      const m = range ? /bytes=(\d*)-(\d*)/.exec(range) : null;
+      if (m) {
+        let start = m[1] ? parseInt(m[1], 10) : 0;
+        let end = m[2] ? parseInt(m[2], 10) : total - 1;
+        if (!isFinite(start) || start < 0) start = 0;
+        if (!isFinite(end) || end >= total) end = total - 1;
+        if (start > end) return new Response('bad range', { status: 416, headers: { 'Content-Range': 'bytes */' + total } });
+        return new Response(Readable.toWeb(fs.createReadStream(p, { start, end })), {
+          status: 206,
+          headers: {
+            'Content-Type': type,
+            'Content-Length': String(end - start + 1),
+            'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
+            'Accept-Ranges': 'bytes'
+          }
+        });
+      }
+      return new Response(Readable.toWeb(fs.createReadStream(p)), {
+        status: 200,
+        headers: { 'Content-Type': type, 'Content-Length': String(total), 'Accept-Ranges': 'bytes' }
+      });
     } catch (e) {
+      logLine('watr:// ' + req.url + ': ' + e);
       return new Response('error', { status: 500 });
     }
   });
