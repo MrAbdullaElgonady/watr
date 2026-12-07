@@ -32,6 +32,7 @@ public class MediaService extends Service {
 
     private MediaSession session;
     private Lib.Item current;
+    private long lastSave;
 
     static void setPending(List<Lib.Item> items, int index) {
         pending = new ArrayList<>(items);
@@ -58,6 +59,13 @@ public class MediaService extends Service {
             }
             @Override public void onState(boolean playing, long pos, long dur) {
                 update(current, playing, pos);
+                if (playing && current != null && pos > 0) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastSave > 5000) {
+                        lastSave = now;
+                        MainActivity.Mem.savePos(MediaService.this, MainActivity.Pl.trackId(current), pos);
+                    }
+                }
             }
             @Override public void onError(String message) {
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
