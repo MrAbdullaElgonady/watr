@@ -426,6 +426,11 @@ function searchAll(q) {
 /* ---------------- عناصر واجهة ---------------- */
 function artHTML(it, cls) {
   const cls2 = (cls || '') + (it.kind === 'video' ? ' v' : '');
+  const raw = it && (it.thumb || (S.thumbs && S.thumbs[it.id]));
+  const thumb = (raw && raw !== 'skip') ? raw : '';
+  if (thumb) {
+    return '<div class="art ' + cls2 + ' hasimg" style="background-image:url(\'' + thumb + '\')"></div>';
+  }
   const letter = (it.title || 'و').trim().charAt(0);
   return '<div class="art ' + cls2 + '"><span class="mono">' + esc(letter) + '</span></div>';
 }
@@ -517,7 +522,10 @@ function updPaint() {
   c.replaceWith(t.firstChild);
 }
 function updCheck(force) {
-  try { if (IS_NATIVE) WatrNative.updCheck(!!force); } catch (e) { }
+  try {
+    if (IS_NATIVE) WatrNative.updCheck(!!force);
+    else if (IS_DESK && window.watrDesktop && window.watrDesktop.updCheck) window.watrDesktop.updCheck(!!force);
+  } catch (e) { }
 }
 
 function homeHTML() {
@@ -1166,9 +1174,20 @@ document.addEventListener('click', ev => {
     case 'gotolib': go('library'); break;
     case 'gotosettings': go('settings'); break;
     case 'updgo':
-      if (S.updDone) { try { WatrNative.updInstall(); } catch (e) { } }
-      else if (S.updPct >= 0) { toast('بينزّل… استنى شوية'); }
-      else { S.updPct = 0; S.updErr = ''; updPaint(); try { WatrNative.updDownload(); } catch (e) { S.updPct = -1; updPaint(); } }
+      if (S.updDone) {
+        try {
+          if (IS_NATIVE) WatrNative.updInstall();
+          else if (IS_DESK && window.watrDesktop && window.watrDesktop.updInstall) window.watrDesktop.updInstall();
+        } catch (e) { }
+      } else if (S.updPct >= 0) { toast('بينزّل… استنى شوية'); }
+      else {
+        S.updPct = 0; S.updErr = ''; updPaint();
+        try {
+          if (IS_NATIVE) WatrNative.updDownload();
+          else if (IS_DESK && window.watrDesktop && window.watrDesktop.updDownload) window.watrDesktop.updDownload();
+          else { S.updPct = -1; updPaint(); }
+        } catch (e) { S.updPct = -1; updPaint(); }
+      }
       break;
     case 'updskip': if (S.upd) P.prefsSet({ updSkip: S.upd.tag }); updPaint(); break;
     case 'updcheck': updCheck(true); toast('بندوّر على تحديث…'); break;
@@ -1521,3 +1540,175 @@ function boot() {
   try { if (IS_NATIVE) { const p = WatrNative.pendingIntent(); if (p) { const o = JSON.parse(p); if (o.uri) openIntent(o.uri, o.mime); } } } catch (e) { }
 }
 document.addEventListener('DOMContentLoaded', boot);
+
+/* ---------------- مصغرات حقيقية (فريم من المقطع) ---------------- */
+/* أندرويد بيولّد المصغرات في الكود الأصلي، فالواجهة المشتركة بتبني مصغراتها
+   بنفسها من غير أي مكتبة: <video> مخفي + canvas، واحدة ورا التانية، ومحفوظة. */
+(function () {
+  const KEY = 'watr.thumbs';
+  const MAX = 150;
+  const CAP = 200;
+  S.thumbs = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    if (saved && typeof saved === 'object') S.thumbs = saved;
+  } catch (e) { }
+
+  let saveTimer = 0;
+  function persist() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(function () {
+      saveTimer = 0;
+      try {
+        const ids = Object.keys(S.thumbs);
+        if (ids.length > MAX) ids.slice(0, ids.length - MAX).forEach(function (k) { delete S.thumbs[k]; });
+        localStorage.setItem(KEY, JSON.stringify(S.thumbs));
+      } catch (e) { }
+    }, 1500);
+  }
+
+  let running = false;
+  let made = 0;
+  let canvas = null;
+
+  function grab(item) {
+    return new Promise(function (resolve) {
+      let done = false;
+      let v;
+      const finish = function (val) {
+        if (done) return;
+        done = true;
+        try {
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+          v.remove();
+        } catch (e) { }
+        resolve(val || '');
+      };
+      try {
+        v = document.createElement('video');
+      } catch (e) { resolve(''); return; }
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'metadata';
+      try { v.crossOrigin = 'anonymous'; } catch (e) { }
+      v.style.cssText = 'position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
+      document.body.appendChild(v);
+      const timer = setTimeout(function () { finish(''); }, 9000);
+      v.addEventListener('loadedmetadata', function () {
+        const dur = v.duration;
+        const t = Math.min(Math.max(0.4, (isFinite(dur) ? dur : 2) * 0.15), 10);
+        try { v.currentTime = t; } catch (e) { clearTimeout(timer); finish(''); }
+      });
+      v.addEventListener('seeked', function () {
+        clearTimeout(timer);
+        try {
+          if (!canvas) canvas = document.createElement('canvas');
+          const w = 160, h = 160;
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          const vw = v.videoWidth || 16;
+          const vh = v.videoHeight || 9;
+          const scale = Math.max(w / vw, h / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          ctx.drawImage(v, (w - dw) / 2, (h - dh) / 2, dw, dh);
+          finish(canvas.toDataURL('image/jpeg', 0.72));
+        } catch (e) { finish(''); }
+      });
+      v.addEventListener('error', function () { clearTimeout(timer); finish(''); });
+      try { v.src = item.url; } catch (e) { clearTimeout(timer); finish(''); }
+    });
+  }
+
+  function paintThumb(id, url) {
+    try {
+      const nodes = document.querySelectorAll('[data-id="' + id + '"] .art');
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].classList.add('hasimg');
+        nodes[i].style.backgroundImage = "url('" + url + "')";
+        const mono = nodes[i].querySelector('.mono');
+        if (mono) mono.style.display = 'none';
+      }
+    } catch (e) { }
+  }
+
+  function run() {
+    if (running || made >= CAP) return;
+    if (!S.items || !S.items.length) return;
+    running = true;
+    (function step() {
+      if (made >= CAP) { running = false; return; }
+      const next = S.items.filter(function (it) {
+        return it && it.url && !S.thumbs[it.id];
+      })[0];
+      if (!next) { running = false; return; }
+      grab(next).then(function (url) {
+        made++;
+        S.thumbs[next.id] = url || 'skip';
+        persist();
+        if (url) paintThumb(next.id, url);
+        setTimeout(step, 80);
+      });
+    })();
+  }
+
+  window.watrThumbs = run;
+  setTimeout(run, 1500);
+  setInterval(run, 20000);
+})();
+
+/* ---------------- أزرار الوسائط وشاشة القفل ---------------- */
+(function () {
+  /* أندرويد وآيفون عندهم تحكّم أصلي (MediaSession / Now Playing)، فنتجنب التعارض */
+  if (IS_NATIVE) return;
+  if (!('mediaSession' in navigator)) return;
+  const ms = navigator.mediaSession;
+  let lastId = '';
+  function set(name, fn) { try { ms.setActionHandler(name, fn); } catch (e) { } }
+  set('play', function () { Engine.play(); });
+  set('pause', function () { Engine.pause(); });
+  set('previoustrack', function () { prev(); });
+  set('nexttrack', function () { next(); });
+  set('stop', function () { Engine.stop(); });
+  set('seekbackward', function (d) { Engine.seek(Math.max(0, S.pos - (d && d.seekOffset ? d.seekOffset * 1000 : 10000))); });
+  set('seekforward', function (d) { Engine.seek(S.pos + (d && d.seekOffset ? d.seekOffset * 1000 : 10000)); });
+  set('seekto', function (d) { if (d && typeof d.seekTime === 'number') Engine.seek(d.seekTime * 1000); });
+
+  setInterval(function () {
+    const it = S.playing;
+    try {
+      const id = it ? it.id : '';
+      if (id !== lastId) {
+        lastId = id;
+        if (!it) { ms.metadata = null; }
+        else if (window.MediaMetadata) {
+          ms.metadata = new MediaMetadata({
+            title: it.title || 'وتر',
+            artist: it.artist || 'وتر',
+            album: it.album || '',
+            artwork: []
+          });
+        }
+      }
+      ms.playbackState = S.isPlaying ? 'playing' : (it ? 'paused' : 'none');
+      if (it && S.dur > 0 && S.pos >= 0) {
+        const dur = S.dur / 1000;
+        const pos = Math.min(S.pos / 1000, dur);
+        try { ms.setPositionState({ duration: dur, position: pos, playbackRate: S.speed || 1 }); } catch (e) { }
+      }
+    } catch (e) { }
+  }, 1000);
+})();
+
+/* ---------------- تحديث ويندوز من جوه التطبيق ---------------- */
+(function () {
+  if (!IS_DESK || !window.watrDesktop || !window.watrDesktop.onUpdate) return;
+  try {
+    window.watrDesktop.onUpdate(function (evt) {
+      try { window.WatrUI.onNative(JSON.stringify(evt)); } catch (e) { }
+    });
+  } catch (e) { }
+})();
