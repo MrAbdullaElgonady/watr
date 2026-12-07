@@ -21,8 +21,8 @@ targets:
       path: Watr/Info.plist
       properties:
         CFBundleDisplayName: وتر
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UIUserInterfaceStyle: Automatic
         UISupportedInterfaceOrientations:
@@ -40,3 +40,5 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         CODE_SIGN_STYLE: Automatic
+    scheme:
+      testTargets: []
