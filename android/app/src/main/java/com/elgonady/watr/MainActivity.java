@@ -946,10 +946,31 @@ public class MainActivity extends Activity {
 
     /** صف المقطع الموحّد: غلاف + اسم + وصف + مدة + نقاط، وبيُعاد استخدامه في السكرول. */
     private View rowView(final Lib.Item it) {
-        return rowView(it, null);
+        return rowView(it, null, null);
     }
 
     private View rowView(final Lib.Item it, View reuse) {
+        return rowView(it, reuse, null);
+    }
+
+    /** بيرجّع رقم العنصر في القائمة اللي هو معروض فيها (بالمعرّف مش بالكائن). */
+    private int indexIn(List<Lib.Item> q, Lib.Item x) {
+        try {
+            if (q == null || x == null) return -1;
+            String key = Pl.trackId(x);
+            for (int i = 0; i < q.size(); i++) {
+                Lib.Item y = q.get(i);
+                if (y != null && key.equals(Pl.trackId(y))) return i;
+            }
+        } catch (Throwable ignored) { }
+        return -1;
+    }
+
+    /**
+     * @param queue القائمة اللي الصف معروض جواها (قائمة تشغيل، مفضلة، نتيجة بحث…).
+     *              الضغط على الصف بيشغّل نفس الصف من نفس القائمة، مش أول حاجة في المكتبة.
+     */
+    private View rowView(final Lib.Item it, View reuse, final List<Lib.Item> queue) {
         Components.RowHolder h;
         if (reuse != null && reuse.getTag() instanceof Components.RowHolder) {
             h = (Components.RowHolder) reuse.getTag();
@@ -963,9 +984,10 @@ public class MainActivity extends Activity {
         Components.bindRow(this, h, name, subline, fmtDur(it.dur), it, cur,
                 new Components.RowListener() {
                     @Override public void on(Lib.Item x) {
-                        List<Lib.Item> q = new ArrayList<>(all);
-                        int at = q.indexOf(x);
-                        play(q, at < 0 ? 0 : at);
+                        List<Lib.Item> q = queue != null ? new ArrayList<>(queue) : new ArrayList<>(all);
+                        int at = indexIn(q, x);
+                        if (at < 0) { q = new ArrayList<>(); q.add(x); at = 0; }
+                        play(q, at);
                     }
                 },
                 new Components.RowListener() {
@@ -2611,7 +2633,7 @@ public class MainActivity extends Activity {
                 @Override public Object getItem(int i) { return data.get(i); }
                 @Override public long getItemId(int i) { return data.get(i).id; }
                 @Override public View getView(int pos, View v, ViewGroup parent) {
-                    return rowView(data.get(pos), v);
+                    return rowView(data.get(pos), v, data);
                 }
             });
             lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -2736,7 +2758,7 @@ public class MainActivity extends Activity {
         @Override public Object getItem(int i) { return shown.get(i); }
         @Override public long getItemId(int i) { return shown.get(i).id; }
         @Override public View getView(int pos, View v, ViewGroup parent) {
-            return rowView(shown.get(pos), v);
+            return rowView(shown.get(pos), v, shown);
         }
     }
 
