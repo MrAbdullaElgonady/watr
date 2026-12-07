@@ -3,10 +3,13 @@ import SwiftUI
 @main
 struct WatrApp: App {
     @StateObject private var engine = PlayerEngine()
+
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(engine)
+            ContentView()
+                .environmentObject(engine)
                 .preferredColorScheme(nil)
+                .onOpenURL { url in OpenIn.shared.receive(url) }
         }
     }
 }

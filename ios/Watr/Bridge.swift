@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import UIKit
 import UniformTypeIdentifiers
+import AVKit
 
 /// الجسر بين الواجهة المشتركة (ui/app.js) والمحرّك الأصلي.
 /// الواجهة بتنادي window.WatrNative بشكل متزامن زي أندرويد، فالـ shim
@@ -53,7 +54,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
             "dur": 0,
             "artist": "",
             "album": "",
-            "url": url.absoluteString
+            "url": watrURL(for: url.path)
         ]
     }
 
@@ -138,7 +139,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
         let root = docs()
         let seed: [String: Any] = [
             "prefs": UserDefaults.standard.string(forKey: "watr.ui") ?? "{}",
-            "info": json(["version": "1.0", "code": "1028", "pkg": "com.elgonady.watr", "platform": "ios"]),
+            "info": json(["version": "1.0.31", "code": "1031", "pkg": "com.elgonady.watr", "platform": "ios"]),
             "perm": json(["media": true, "notif": true, "allFiles": true]),
             "diag": json(diagObject()),
             "roots": json([["name": "مجلد وتر", "path": root.path]]),
@@ -180,6 +181,24 @@ final class Bridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
             pendingIntent: function () { return ''; },
             updCheck: function () { }, updDownload: function () { }, updInstall: function () { }
           };
+          function b64d(s) {
+            s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+            while (s.length % 4) { s += '='; }
+            try {
+              var bin = atob(s);
+              var bytes = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+              return new TextDecoder('utf-8').decode(bytes);
+            } catch (e) { return ''; }
+          }
+          document.addEventListener('error', function (ev) {
+            var t = ev.target;
+            if (!t || !t.tagName || t.tagName !== 'VIDEO') { return; }
+            var src = t.currentSrc || t.src || '';
+            if (src.indexOf('watr://m/') !== 0 || t.__watrNative) { return; }
+            t.__watrNative = true;
+            post('videoNative', [b64d(src.slice(9))]);
+          }, true);
         })();
         """
     }
@@ -191,13 +210,45 @@ final class Bridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
         return [
             "device": UIDevice.current.model,
             "sdk": UIDevice.current.systemVersion,
-            "version": "1.0",
-            "code": "1028",
+            "version": "1.0.31",
+            "code": "1031",
             "perms": ["media": true, "notif": true, "allFiles": true],
             "counts": ["audio": audio, "video": video, "items": files.count],
             "store": ["folder": docs().path],
             "prefs": [:]
         ]
+    }
+
+    // MARK: - الواجهة جاهزة + فتح ملف من تطبيق تاني
+
+    func webReady() {
+        OpenIn.shared.attach(self)
+    }
+
+    /// ملف جاي من «افتح بـ» أو من شاشة المشاركة: بننسخه لمجلد وتر وبنشغّله.
+    func handleOpen(_ url: URL) {
+        let fm = FileManager.default
+        let root = docs()
+        let original = url.lastPathComponent.isEmpty ? "ملف" : url.lastPathComponent
+        let base = (original as NSString).deletingPathExtension
+        let ext = (original as NSString).pathExtension
+        var dest = root.appendingPathComponent(original)
+        var n = 1
+        while fm.fileExists(atPath: dest.path) {
+            let name = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+            dest = root.appendingPathComponent(name)
+            n += 1
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        let copied = (try? fm.copyItem(at: url, to: dest)) != nil
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        guard copied else {
+            send(["type": "perm"])
+            return
+        }
+        let mediaKind = kind(dest.lastPathComponent)
+        sendScan()
+        send(["type": "intent", "uri": watrURL(for: dest.path), "mime": mediaKind == "video" ? "video/mp4" : "audio/mpeg"])
     }
 
     // MARK: - رسائل الواجهة
@@ -238,8 +289,23 @@ final class Bridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
             if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
         case "rotate":
             break
+        case "videoNative":
+            presentNativeVideo(args.first as? String ?? "")
         default:
             break
+        }
+    }
+
+    /// خطة بديلة: لو <video> ما قدرش يعرض الملف (صيغة مش مدعومة في WebKit)
+    /// بنفتحه بمشغّل آبل الأصلي بدل ما المستخدم يشوف شاشة سودة.
+    private func presentNativeVideo(_ path: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, FileManager.default.fileExists(atPath: path) else { return }
+            let player = AVPlayer(url: URL(fileURLWithPath: path))
+            let vc = AVPlayerViewController()
+            vc.player = player
+            vc.modalPresentationStyle = .fullScreen
+            self.topController()?.present(vc, animated: true) { player.play() }
         }
     }
 

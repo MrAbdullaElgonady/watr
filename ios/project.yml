@@ -33,6 +33,17 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes:
           - audio
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: وسائط وتر
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.audio
+              - public.movie
+              - public.mp3
+              - public.mpeg-4
+              - public.mpeg-4-audio
+              - public.aiff-audio
         NSDocumentsFolderUsageDescription: وتر بيقرأ ملفات الصوت والفيديو اللي تحطها في مجلده عشان يشغّلها.
     settings:
       base:

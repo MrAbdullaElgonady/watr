@@ -3,12 +3,15 @@ import AVFoundation
 import MediaPlayer
 
 /// محرّك الصوت الأصلي على iOS: AVPlayer + معلومات شاشة القفل + أزرار السماعة.
+/// التشغيل في الخلفية شغال لأن الـ session نوعها playback وفي Info.plist
+/// UIBackgroundModes = audio.
 final class PlayerEngine: ObservableObject {
     private var player = AVPlayer()
     private var queue: [[String: Any]] = []
     private var index = -1
     private var timer: Timer?
     private var sleepAt: Date?
+    private var speedValue: Float = 1
     @Published var isPlaying = false
 
     init() {
@@ -31,22 +34,54 @@ final class PlayerEngine: ObservableObject {
         index = i
         let item = queue[i]
         let path = (item["path"] as? String) ?? ""
-        let url = path.isEmpty ? URL(string: (item["url"] as? String) ?? "") : URL(fileURLWithPath: path)
-        guard let u = url else { return }
-        player.replaceCurrentItem(with: AVPlayerItem(url: u))
+        guard !path.isEmpty else { return }
+        let url = URL(fileURLWithPath: path)
+        let asset = AVURLAsset(url: url)
+        let avItem = AVPlayerItem(asset: asset)
+        avItem.audioTimePitchAlgorithm = .timeDomain
+        player.replaceCurrentItem(with: avItem)
         player.play()
+        player.rate = speedValue
         isPlaying = true
         updateNowPlaying(item)
         armSleep()
     }
 
-    func play() { player.play(); isPlaying = true }
-    func pause() { player.pause(); isPlaying = false }
-    func stop() { player.pause(); player.replaceCurrentItem(with: nil); isPlaying = false }
-    func next() { if index + 1 < queue.count { playIndex(index + 1) } else { pause() } }
-    func prev() { if index > 0 { playIndex(index - 1) } else { player.seek(to: .zero) } }
-    func seek(_ ms: Int) { player.seek(to: CMTime(seconds: Double(ms) / 1000.0, preferredTimescale: 600)) }
-    func speed(_ x: Float) { player.rate = x }
+    func play() {
+        player.play()
+        player.rate = speedValue
+        isPlaying = true
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+    }
+
+    func stop() {
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isPlaying = false
+    }
+
+    func next() {
+        if index + 1 < queue.count { playIndex(index + 1) } else { pause() }
+    }
+
+    func prev() {
+        if index > 0 { playIndex(index - 1) } else { player.seek(to: .zero) }
+    }
+
+    func seek(_ ms: Int) {
+        let t = CMTime(seconds: Double(ms) / 1000.0, preferredTimescale: 600)
+        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// السرعة ما تشغّلش المقطع لو كان واقف.
+    func speed(_ x: Float) {
+        speedValue = max(0.25, min(4.0, x))
+        if player.rate > 0 { player.rate = speedValue }
+    }
 
     func state() -> [String: Any] {
         let pos = player.currentTime().seconds

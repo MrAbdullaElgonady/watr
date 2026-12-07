@@ -19,6 +19,8 @@ struct WebView: UIViewRepresentable {
         let bridge = Bridge(engine: engine)
         context.coordinator.bridge = bridge
         cfg.userContentController.add(bridge, name: "watr")
+        // ملفات الوسائط بتتخدم من watr:// عشان <video> يشتغل بشكل موثوق
+        cfg.setURLSchemeHandler(FileSchemeHandler(), forURLScheme: FileSchemeHandler.scheme)
         cfg.userContentController.addUserScript(
             WKUserScript(source: bridge.shimSource(), injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
@@ -27,6 +29,7 @@ struct WebView: UIViewRepresentable {
         web.backgroundColor = UIColor(red: 0.95, green: 0.96, blue: 0.93, alpha: 1)
         web.scrollView.bounces = false
         bridge.web = web
+        bridge.webReady()
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "ui") {
             // صلاحية قراءة من الجذر عشان وسوم <video> تقدر تفتح ملفات مجلد وتر
             web.loadFileURL(url, allowingReadAccessTo: URL(fileURLWithPath: "/"))
