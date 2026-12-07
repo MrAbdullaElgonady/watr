@@ -22,6 +22,7 @@ final class Playback {
         void onTrack(int index, Lib.Item item);
         void onState(boolean playing, long pos, long dur);
         void onError(String message);
+        void onVideoSize(int w, int h);
     }
 
     private static ExoPlayer exo;
@@ -49,6 +50,11 @@ final class Playback {
                 @Override public void onIsPlayingChanged(boolean playing) { emitState(); }
                 @Override public void onPlaybackStateChanged(int state) { emitState(); }
                 @Override public void onPlayerError(PlaybackException e) { fail(e); }
+                @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize s) {
+                    if (listener != null && s != null && s.width > 0 && s.height > 0) {
+                        listener.onVideoSize(s.width, s.height);
+                    }
+                }
                 @Override public void onMediaItemTransition(MediaItem item, int reason) {
                     index = exo.getCurrentMediaItemIndex();
                     if (listener != null && index >= 0 && index < queue.size()) listener.onTrack(index, queue.get(index));
