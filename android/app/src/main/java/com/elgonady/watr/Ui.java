@@ -89,11 +89,17 @@ final class Ui {
     /** غلاف المقطع: صورة حقيقية لو موجودة، وإلا التدرّج بأول حرف — وشارة تشغيل لو فيديو. */
     static View coverFor(Context c, Lib.Item it, int sizeDp) {
         FrameLayout f = new FrameLayout(c);
-        f.setBackground(coverBg(c));
-        TextView t = label(c, it == null ? "♪" : letter(it.title), sizeDp * 0.34f, gold(), true);
-        t.setGravity(Gravity.CENTER);
-        f.addView(t, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        f.setBackground(new CoverArt(c,
+                it == null ? null : it.title,
+                it == null ? null : it.folder,
+                it != null && it.video));
+        f.setClipToOutline(true);
+        final int rad = dp(c, (int) (sizeDp * 0.40f));
+        f.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View v, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), rad);
+            }
+        });
 
         ImageView img = new ImageView(c);
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
