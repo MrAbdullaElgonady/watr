@@ -1653,7 +1653,7 @@ public class MainActivity extends Activity {
                 new Runnable() {
                     @Override public void run() { loadLibrary(); toast("بيدوّر على ملفات..."); }
                 },
-                new Runnable() { @Override public void run() { checkUpdate(); } }
+                new Runnable() { @Override public void run() { prefs().edit().remove("upd_ignore").apply(); checkUpdate(); } }
         };
         sheet("وتر", opts, acts);
     }
@@ -2145,10 +2145,18 @@ public class MainActivity extends Activity {
     /* ---------------- المشغل الكامل ---------------- */
 
     private void openPlayer() {
+        openPlayer(Playback.current());
+    }
+
+    /**
+     * بيفتح المشغل على العنصر اللي اتبعت بالظبط — مش على «آخر حاجة» —
+     * عشان الضغط على صف في قائمة تشغيل يشغّل نفس الصف.
+     */
+    private void openPlayer(Lib.Item wanted) {
         try {
-            Lib.Item it = Playback.current();
+            Lib.Item it = wanted != null ? wanted : Playback.current();
             if (it == null) { toast("مفيش حاجة بتشتغل دلوقتي"); return; }
-            if (it.video) { showVideo(vQueue, vIndex); return; }
+            if (it.video) { showVideo(Playback.queueSnapshot(), Playback.currentIndex()); return; }
 
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
@@ -2465,7 +2473,7 @@ public class MainActivity extends Activity {
                 s.setAction(MediaService.ACTION_PLAY_LIST);
                 MediaService.setPending(q, i);
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
-                openPlayer();
+                openPlayer(it);
                 final long at = Mem.pos(this, Pl.trackId(it));
                 if (at > 3000 && prefs().getBoolean("resume_pos", true)) {
                     uiH.postDelayed(new Runnable() {
@@ -2624,7 +2632,7 @@ public class MainActivity extends Activity {
             i.setAction(MediaService.ACTION_PLAY_LIST);
             MediaService.setPending(q, Math.max(0, idx));
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
-            openPlayer();
+            openPlayer(it);
         }
     }
 
@@ -2737,69 +2745,83 @@ public class MainActivity extends Activity {
         Updater.check(this, false, new Updater.Result() {
             @Override public void on(Updater.Info info, String error) {
                 if (info == null) return;
+                if (info.tag != null && info.tag.equals(prefs().getString("upd_ignore", ""))) return;
                 showBanner(info);
             }
         });
     }
 
     private void showBanner(final Updater.Info info) {
-        banner.removeAllViews();
-        TextView t = new TextView(this);
-        t.setText("تحديث جديد  " + info.tag);
-        t.setTextSize(16);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextColor(GREEN);
-        banner.addView(t);
+        try {
+            banner.removeAllViews();
+            final LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(Ui.round(this, Ui.card(), 16));
+            int pad = dp(14);
+            card.setPadding(pad, pad, pad, pad);
+            card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
-        if (info.notes != null && !info.notes.isEmpty()) {
-            TextView n = new TextView(this);
-            String notes = info.notes.trim();
-            n.setText(notes.length() > 400 ? notes.substring(0, 400) : notes);
-            n.setTextSize(12);
-            n.setTextColor(GREEN2);
-            banner.addView(n);
-        }
-        if (info.size > 0) {
-            TextView s = new TextView(this);
-            s.setText("الحجم حوالي " + Math.round(info.size / 1048576.0) + " ميجا");
-            s.setTextSize(12);
-            s.setTextColor(GREEN2);
-            banner.addView(s);
-        }
+            String v = info.tag == null ? "" : info.tag.replaceFirst("^v", "");
 
-        final Button go = new Button(this);
-        go.setText("نزّل وسطّب");
-        go.setAllCaps(false);
-        go.setTextColor(Color.WHITE);
-        go.setBackgroundColor(GREEN2);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        bp.topMargin = dp(8);
-        banner.addView(go, bp);
+            TextView t = Ui.label(this, "فيه تحديث جديد", 16, Ui.text(), true);
+            card.addView(t);
 
-        go.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                go.setEnabled(false);
-                go.setText("بينزّل... 0%");
-                Updater.download(MainActivity.this, info, new Updater.Progress() {
-                    @Override public void on(int pct, java.io.File done, String error) {
-                        if (error != null) { go.setEnabled(true); go.setText("حاول تاني"); return; }
-                        if (done != null) {
-                            go.setEnabled(true);
-                            go.setText("سطّب دلوقتي");
-                            go.setOnClickListener(new View.OnClickListener() {
-                                @Override public void onClick(View v) {
-                                    if (Updater.canInstall(MainActivity.this)) Updater.install(MainActivity.this);
-                                    else startActivity(Updater.permissionIntent(MainActivity.this));
+            TextView sub = Ui.label(this, "الإصدار " + v + " جاهز للتثبيت", 13, Ui.sub(), false);
+            sub.setPadding(0, dp(4), 0, dp(12));
+            card.addView(sub);
+
+            final TextView primary = Ui.label(this, "تثبيت التحديث", 15, Color.WHITE, true);
+            primary.setGravity(Gravity.CENTER);
+            primary.setBackground(Ui.round(this, Ui.green2(), 16));
+            primary.setPadding(dp(16), dp(13), dp(16), dp(13));
+            card.addView(primary);
+
+            final TextView later = Ui.label(this, "تجاهل التحديث دلوقتي", 14, Ui.sub(), true);
+            later.setGravity(Gravity.CENTER);
+            later.setPadding(dp(16), dp(12), dp(16), dp(6));
+            card.addView(later);
+
+            later.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    try {
+                        prefs().edit().putString("upd_ignore", info.tag == null ? "" : info.tag).apply();
+                        banner.setVisibility(View.GONE);
+                        toast("هتلاقي «تحديث التطبيق» في القائمة فوق");
+                    } catch (Throwable ignored) { }
+                }
+            });
+
+            primary.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    primary.setEnabled(false);
+                    primary.setText("بينزّل… 0%");
+                    Updater.download(MainActivity.this, info, new Updater.Progress() {
+                        @Override public void on(int pct, java.io.File done, String error) {
+                            if (error != null) {
+                                primary.setEnabled(true);
+                                primary.setText("حاول تاني");
+                                return;
+                            }
+                            if (done != null) {
+                                primary.setEnabled(true);
+                                primary.setText("تثبيت التحديث");
+                                if (Updater.canInstall(MainActivity.this)) {
+                                    Updater.install(MainActivity.this);
+                                } else {
+                                    startActivity(Updater.permissionIntent(MainActivity.this));
                                 }
-                            });
-                        } else {
-                            go.setText("بينزّل... " + pct + "%");
+                            } else {
+                                primary.setText("بينزّل… " + pct + "%");
+                            }
                         }
-                    }
-                });
-            }
-        });
-        banner.setVisibility(View.VISIBLE);
+                    });
+                }
+            });
+
+            banner.addView(card, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            banner.setVisibility(View.VISIBLE);
+        } catch (Throwable ignored) { }
     }
 
     private void toast(String m) {

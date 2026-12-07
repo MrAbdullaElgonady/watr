@@ -496,20 +496,19 @@ function updHTML() {
   if (!u || !u.tag) return '';
   if (S.prefs && S.prefs.updSkip === u.tag) return '';
   const mb = u.size ? Math.round(u.size / 1048576) : 0;
-  const notes = String(u.notes || '').trim().slice(0, 400);
-  let label = 'نزّل وسطّب';
-  if (S.updDone) label = 'سطّب دلوقتي';
-  else if (S.updPct >= 0) label = 'بينزّل... ' + S.updPct + '%';
+  const ver = String(u.tag || '').replace(/^v/, '');
+  let label = 'تثبيت التحديث';
+  if (S.updPct >= 0 && !S.updDone) label = 'بينزّل... ' + S.updPct + '%';
   const pct = S.updDone ? 100 : Math.max(0, S.updPct || 0);
   return '<div class="upd" id="updCard">' +
-    '<div class="upd-h"><div class="upd-t">تحديث جديد  ' + esc(u.tag) + '</div>' +
+    '<div class="upd-h"><div class="upd-t">فيه تحديث جديد</div>' +
     '<button class="upd-x" data-act="updskip" aria-label="إغلاق">' + icon('x', 'sm') + '</button></div>' +
-    (notes ? '<div class="upd-n">' + esc(notes) + '</div>' : '') +
-    (mb ? '<div class="upd-s">الحجم حوالي ' + num(mb) + ' ميجا</div>' : '') +
+    '<div class="upd-s">الإصدار ' + esc(ver) + ' جاهز للتثبيت' + (mb ? ' — حوالي ' + num(mb) + ' ميجا' : '') + '</div>' +
     (S.updDone ? '<div class="upd-ok">خلص التنزيل</div>' : '') +
-    (S.updErr ? '<div class="upd-e">' + esc(S.updErr) + '</div>' : '') +
+    (S.updErr ? '<div class="upd-e">حصلت مشكلة في التنزيل — جرّب تاني</div>' : '') +
     (!S.updDone && pct > 0 ? '<div class="upd-bar"><i style="width:' + pct + '%"></i></div>' : '') +
     '<button class="btn primary upd-b" data-act="updgo">' + UPD_ICON + ' ' + label + '</button>' +
+    '<button class="upd-skip" data-act="updskip" style="display:block;width:100%;margin-top:8px;background:none;border:0;padding:10px;font-size:13px;font-weight:600;color:#4F6F3A">تجاهل التحديث دلوقتي</button>' +
     '</div>';
 }
 function updPaint() {

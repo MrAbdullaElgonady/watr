@@ -139,7 +139,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
         let root = docs()
         let seed: [String: Any] = [
             "prefs": UserDefaults.standard.string(forKey: "watr.ui") ?? "{}",
-            "info": json(["version": "1.0.32", "code": "1032", "pkg": "com.elgonady.watr", "platform": "ios"]),
+            "info": json(["version": "1.0.34", "code": "1034", "pkg": "com.elgonady.watr", "platform": "ios"]),
             "perm": json(["media": true, "notif": true, "allFiles": true]),
             "diag": json(diagObject()),
             "roots": json([["name": "مجلد وتر", "path": root.path]]),
@@ -210,8 +210,8 @@ final class Bridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
         return [
             "device": UIDevice.current.model,
             "sdk": UIDevice.current.systemVersion,
-            "version": "1.0.32",
-            "code": "1032",
+            "version": "1.0.34",
+            "code": "1034",
             "perms": ["media": true, "notif": true, "allFiles": true],
             "counts": ["audio": audio, "video": video, "items": files.count],
             "store": ["folder": docs().path],
