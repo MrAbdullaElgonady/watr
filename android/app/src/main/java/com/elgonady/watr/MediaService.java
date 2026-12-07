@@ -67,6 +67,7 @@ public class MediaService extends Service {
                     }
                 }
             }
+            @Override public void onVideoSize(int w, int h) { }
             @Override public void onError(String message) {
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 if (nm != null) nm.notify(NID + 1, simple("مش قادر أشغّل الملف", message));
