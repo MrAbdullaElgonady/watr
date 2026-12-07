@@ -66,19 +66,23 @@ final class Playback {
     }
 
     static void setQueue(Context c, List<Lib.Item> items, int start) {
+        if (items == null || items.isEmpty()) return;
         queue = new ArrayList<>(items);
         ExoPlayer p = exo(c);
         List<MediaItem> mis = new ArrayList<>();
         for (Lib.Item it : queue) {
-            MediaItem.Builder b = new MediaItem.Builder().setUri(it.uri);
-            if (it.mime != null && it.mime.startsWith("video/")) b.setMimeType(it.mime);
-            mis.add(b.build());
+            if (it == null || it.uri == null) continue;
+            mis.add(new MediaItem.Builder()
+                    .setUri(it.uri)
+                    .setMediaId(MainActivity.Pl.trackId(it))
+                    .build());
         }
-        index = Math.max(0, Math.min(start, Math.max(0, mis.size() - 1)));
+        if (mis.isEmpty()) return;
+        index = Math.max(0, Math.min(start, mis.size() - 1));
         p.setMediaItems(mis, index, 0);
         p.prepare();
         p.play();
-        if (listener != null && !queue.isEmpty()) listener.onTrack(index, queue.get(index));
+        if (listener != null && index >= 0 && index < queue.size()) listener.onTrack(index, queue.get(index));
     }
 
     static void playPause(Context c) {
@@ -158,13 +162,45 @@ final class Playback {
         emitState();
     }
 
-    /** الشاشة بتتنقل بين تشغيل/إيقاف، والـSurfaceView بيتغذى من نفس المشغل. */
-    static void attachSurface(android.view.SurfaceView v) {
-        if (exo != null) exo.setVideoSurfaceView(v);
+    /**
+     * الفيديو بيترسم على SurfaceView. بنستنى السطح يبقى جاهز (surfaceCreated)
+     * قبل ما نوصّله للمشغل — ده اللي كان بيكسر التطبيق لما سطح مش جاهز يتوصّل.
+     */
+    static void attachSurface(final android.view.SurfaceView v) {
+        if (v == null) return;
+        try {
+            v.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(android.view.SurfaceHolder h) {
+                    try {
+                        if (exo != null && h.getSurface() != null && h.getSurface().isValid()) {
+                            exo.setVideoSurfaceView(v);
+                        }
+                    } catch (Throwable t) {
+                        Crash.note(ctxRef, "surfaceCreated: " + t);
+                    }
+                }
+                @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) { }
+                @Override public void surfaceDestroyed(android.view.SurfaceHolder h) {
+                    try {
+                        if (exo != null) exo.clearVideoSurface();
+                    } catch (Throwable t) {
+                        Crash.note(ctxRef, "surfaceDestroyed: " + t);
+                    }
+                }
+            });
+            if (exo != null) {
+                android.view.SurfaceHolder h = v.getHolder();
+                if (h.getSurface() != null && h.getSurface().isValid()) exo.setVideoSurfaceView(v);
+            }
+        } catch (Throwable t) {
+            Crash.note(ctxRef, "attachSurface: " + t);
+        }
     }
 
     static void detachSurface() {
-        if (exo != null) exo.clearVideoSurface();
+        try {
+            if (exo != null) exo.clearVideoSurface();
+        } catch (Throwable ignored) { }
     }
 
     private static void emitState() {
@@ -175,6 +211,7 @@ final class Playback {
 
     private static void fail(final PlaybackException e) {
         final Lib.Item it = current();
+        try { Crash.note(ctxRef, "player error " + e.errorCode + " — " + e.getMessage()); } catch (Throwable ignored) { }
         new Thread(new Runnable() {
             @Override public void run() {
                 final String detail = it == null ? "" : Probe.describe(ctxRef, it);
