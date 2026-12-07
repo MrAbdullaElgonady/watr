@@ -32,7 +32,102 @@ final class Lib {
         List<Item> out = new ArrayList<>();
         out.addAll(query(c, false));
         out.addAll(query(c, true));
+        // الأحدث فوق، صوت وفيديو مع بعض
+        java.util.Collections.sort(out, new java.util.Comparator<Item>() {
+            @Override public int compare(Item a, Item b) {
+                if (b.added != a.added) return Long.compare(b.added, a.added);
+                return b.id > a.id ? 1 : (b.id == a.id ? 0 : -1);
+            }
+        });
         return out;
+    }
+
+    /* ---------- أسماء مقروءة ---------- */
+
+    private static final String[] MONTHS = {
+            "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+            "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+    };
+
+    /** اسم الملف زي ما بيتعرض: واتساب والكودات بيتحولوا لتاريخ ونوع. */
+    static String prettyTitle(String raw, boolean video, long addedSec) {
+        String t = raw == null ? "" : raw.trim();
+        int dot = t.lastIndexOf('.');
+        if (dot > 0 && t.length() - dot <= 6) t = t.substring(0, dot);
+        t = t.replaceAll("(?i)\\bdownload(s|ed)?\\b", " ").replaceAll("\\s+", " ").trim();
+        t = t.replaceAll("^[-_ ]+|[-_ ]+$", "").trim();
+
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^(AUD|PTT|VID|IMG|GIF|STK|DOC)[-_](\\d{8})[-_]WA\\d+",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(t);
+        if (m.find()) {
+            String kind = waKind(m.group(1));
+            String date = dateFromDigits(m.group(2));
+            return date.isEmpty() ? kind : kind + " · " + date;
+        }
+
+        if (t.isEmpty() || isCode(t)) {
+            String kind = video ? "فيديو" : "مقطع صوتي";
+            String date = dateFromDigits(nameDate(t));
+            if (date.isEmpty()) date = dateFromEpoch(addedSec);
+            return date.isEmpty() ? kind : kind + " · " + date;
+        }
+        return t;
+    }
+
+    private static String waKind(String prefix) {
+        String p = prefix.toUpperCase();
+        if (p.equals("PTT")) return "رسالة صوتية واتساب";
+        if (p.equals("AUD")) return "مقطع واتساب";
+        if (p.equals("VID")) return "فيديو واتساب";
+        if (p.equals("IMG")) return "صورة واتساب";
+        if (p.equals("GIF") || p.equals("STK")) return "ملصق واتساب";
+        return "ملف واتساب";
+    }
+
+    /** اسم شكله كود مش مفهوم؟ */
+    private static boolean isCode(String t) {
+        String letters = t.replaceAll("[^\\p{L}]", "");
+        if (letters.length() < 3) return true;
+        if (t.matches("^[A-Za-z0-9_\\-]+$")) {
+            int digits = t.replaceAll("[^0-9]", "").length();
+            if (t.length() >= 8 && digits >= 4) return true;
+        }
+        return false;
+    }
+
+    /** تاريخ جوه الاسم زي 20261204 أو IMG_20261204_123456. */
+    private static String nameDate(String t) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(20\\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])")
+                .matcher(t);
+        return m.find() ? m.group(0) : "";
+    }
+
+    private static String dateFromDigits(String yyyymmdd) {
+        try {
+            if (yyyymmdd == null || yyyymmdd.length() < 8) return "";
+            int y = Integer.parseInt(yyyymmdd.substring(0, 4));
+            int mo = Integer.parseInt(yyyymmdd.substring(4, 6));
+            int d = Integer.parseInt(yyyymmdd.substring(6, 8));
+            if (mo < 1 || mo > 12 || d < 1 || d > 31) return "";
+            return d + " " + MONTHS[mo - 1] + " " + y;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String dateFromEpoch(long sec) {
+        try {
+            if (sec <= 0) return "";
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.setTimeInMillis(sec * 1000L);
+            return c.get(java.util.Calendar.DAY_OF_MONTH) + " " + MONTHS[c.get(java.util.Calendar.MONTH)]
+                    + " " + c.get(java.util.Calendar.YEAR);
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private static List<Item> query(Context c, boolean video) {
@@ -75,6 +170,7 @@ final class Lib {
                 if (it.title == null || it.title.isEmpty()) {
                     it.title = dot > 0 ? name.substring(0, dot) : name;
                 }
+                it.title = prettyTitle(it.title, video, it.added);
                 String path = iData >= 0 ? cur.getString(iData) : null;
                 if (path != null) {
                     int slash = path.lastIndexOf('/');
