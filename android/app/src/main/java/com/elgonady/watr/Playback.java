@@ -101,20 +101,46 @@ final class Playback {
         return (index >= 0 && index < queue.size()) ? queue.get(index) : null;
     }
 
+    /**
+     * بيجهّز قائمة التشغيل من النوع المختار بس: لو اخترت ملف صوت، القائمة كلها صوت،
+     * ولو فيديو، القائمة كلها فيديو. وبيتأكد إن العنصر اللي اخترته هو اللي بيبدأ،
+     * حتى لو في القائمة عناصر ناقصة أو من نوع تاني.
+     */
     static void setQueue(Context c, List<Lib.Item> items, int start) {
         if (items == null || items.isEmpty()) return;
-        queue = new ArrayList<>(items);
+        int at = Math.max(0, Math.min(start, items.size() - 1));
+        Lib.Item anchor = items.get(at);
+        if (anchor == null || anchor.uri == null) {
+            for (int i = 0; i < items.size(); i++) {
+                Lib.Item x = items.get(i);
+                if (x != null && x.uri != null) { anchor = x; at = i; break; }
+            }
+        }
+        if (anchor == null || anchor.uri == null) return;
+        final boolean video = anchor.video;
+
+        List<Lib.Item> q2 = new ArrayList<>();
+        int newIndex = 0;
+        for (int i = 0; i < items.size(); i++) {
+            Lib.Item it = items.get(i);
+            if (it == null || it.uri == null || it.video != video) continue;
+            if (i < at) newIndex++;
+            q2.add(it);
+        }
+        if (q2.isEmpty()) return;
+
         ExoPlayer p = exo(c);
         List<MediaItem> mis = new ArrayList<>();
-        for (Lib.Item it : queue) {
-            if (it == null || it.uri == null) continue;
+        for (Lib.Item it : q2) {
             mis.add(new MediaItem.Builder()
                     .setUri(it.uri)
                     .setMediaId(MainActivity.Pl.trackId(it))
                     .build());
         }
         if (mis.isEmpty()) return;
-        index = Math.max(0, Math.min(start, mis.size() - 1));
+
+        queue = q2;
+        index = Math.max(0, Math.min(newIndex, q2.size() - 1));
         p.setMediaItems(mis, index, 0);
         p.prepare();
         p.play();
@@ -317,3 +343,4 @@ final class Playback {
         return (detail.isEmpty() ? "الملف ده" : detail) + " — مش قادر يتشغل على الجهاز";
     }
 }
+

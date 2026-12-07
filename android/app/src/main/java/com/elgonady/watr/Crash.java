@@ -16,10 +16,14 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * سجل الأخطاء: أي استثناء غير متوقع بيتكتب في ملف جوه التطبيق،
- * وأول ما يفتح التطبيق تاني بيتعرض في شاشة عربية فيها زرار «انسخ».
+ * سجل الأخطاء — نسختين منفصلتين:
+ *   crash.txt : استثناء حقيقي وقّع التطبيق (بيتقري في الفتح وبعدها بيتمسح، من غير شاشة).
+ *   notes.txt : سجل تشخيص صامت (أحداث التشغيل العادية + أخطاء المشغل) بيتقص لو كبر.
+ * المستخدم مش بيشوف أي نص من الاتنين.
  */
 final class Crash {
+
+    private static final long NOTES_MAX = 120000;
 
     private Crash() { }
 
@@ -43,6 +47,8 @@ final class Crash {
 
     static File file(Context c) { return new File(dir(c), "crash.txt"); }
 
+    static File notesFile(Context c) { return new File(dir(c), "notes.txt"); }
+
     static void save(Context c, Throwable e, Thread th) {
         try {
             StringWriter sw = new StringWriter();
@@ -55,28 +61,44 @@ final class Crash {
             pw.println();
             e.printStackTrace(pw);
             pw.flush();
-            write(c, sw.toString(), false);
+            write(file(c), sw.toString(), false);
         } catch (Throwable ignored) { }
     }
 
+    /** سطر تشخيص صامت — بيروح لـ notes.txt بس، مش لملف الأعطال. */
     static void note(Context c, String text) {
         try {
-            write(c, "[" + new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "] " + text + "\n", true);
+            File f = notesFile(c);
+            if (f.exists() && f.length() > NOTES_MAX) trim(f);
+            write(f, "[" + new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "] " + text + "\n", true);
         } catch (Throwable ignored) { }
     }
 
-    private static void write(Context c, String text, boolean append) {
+    private static void trim(File f) {
         try {
-            FileOutputStream fos = new FileOutputStream(file(c), append);
+            long keep = NOTES_MAX / 2;
+            long len = f.length();
+            byte[] b = new byte[(int) Math.min(len, keep)];
+            FileInputStream in = new FileInputStream(f);
+            in.skip(len - b.length);
+            int n = in.read(b);
+            in.close();
+            if (n <= 0) return;
+            write(f, new String(b, 0, n, "UTF-8"), false);
+        } catch (Throwable ignored) { }
+    }
+
+    private static void write(File f, String text, boolean append) {
+        try {
+            FileOutputStream fos = new FileOutputStream(f, append);
             OutputStreamWriter w = new OutputStreamWriter(fos, "UTF-8");
             w.write(text);
             w.close();
         } catch (Throwable ignored) { }
     }
 
-    static String read(Context c) {
+    private static String readFile(File f) {
         try {
-            File f = file(c);
             if (!f.exists()) return "";
             byte[] b = new byte[(int) f.length()];
             FileInputStream in = new FileInputStream(f);
@@ -88,8 +110,19 @@ final class Crash {
         }
     }
 
-    static void clear(Context c) {
+    /** نص العطل الحقيقي بس (مش سجل التشخيص). */
+    static String read(Context c) { return readFile(file(c)); }
+
+    /** سجل التشخيص الصامت. */
+    static String readNotes(Context c) { return readFile(notesFile(c)); }
+
+    static void clearCrash(Context c) {
         try { file(c).delete(); } catch (Throwable ignored) { }
+    }
+
+    static void clear(Context c) {
+        clearCrash(c);
+        try { notesFile(c).delete(); } catch (Throwable ignored) { }
     }
 
     static void copy(Context c, String text) {
