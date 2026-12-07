@@ -52,7 +52,7 @@ public class MediaService extends Service {
             @Override public void onStop() { stopSelf(); }
         });
         session.setActive(true);
-        Playback.setListener(new Playback.Listener() {
+        Playback.addListener(new Playback.Listener() {
             @Override public void onTrack(int index, Lib.Item item) {
                 current = item;
                 update(item, true, 0);
@@ -79,7 +79,11 @@ public class MediaService extends Service {
     @Override public int onStartCommand(Intent in, int flags, int startId) {
         String a = in == null ? null : in.getAction();
         if (ACTION_PLAY_LIST.equals(a)) {
-            Playback.setQueue(this, pending, pendingIndex);
+            Lib.Item want = (pendingIndex >= 0 && pendingIndex < pending.size()) ? pending.get(pendingIndex) : null;
+            Lib.Item cur = Playback.current();
+            if (want == null || cur == null || cur.id != want.id || cur.video != want.video) {
+                Playback.setQueue(this, pending, pendingIndex);
+            }
             update(Playback.current(), true, 0);
         } else if (ACTION_TOGGLE.equals(a)) {
             Playback.playPause(this);
@@ -113,7 +117,7 @@ public class MediaService extends Service {
 
     private Notification simple(String title, String text) {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
-        b.setContentTitle(title).setContentText(text).setSmallIcon(android.R.drawable.ic_media_play)
+        b.setContentTitle(title).setContentText(text).setSmallIcon(R.drawable.ic_stat_watr)
                 .setOngoing(true).setOnlyAlertOnce(true);
         return b.build();
     }
@@ -137,18 +141,18 @@ public class MediaService extends Service {
             }
         }
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
-        b.setSmallIcon(android.R.drawable.ic_media_play)
+        b.setSmallIcon(R.drawable.ic_stat_watr)
                 .setContentTitle(item == null ? "وتر" : item.title)
                 .setContentText(item == null ? "" : item.folder)
                 .setOngoing(playing)
                 .setOnlyAlertOnce(true)
                 .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_media_previous, "السابق", act(ACTION_PREV)).build())
+                        R.drawable.ic_prev_watr, "السابق", act(ACTION_PREV)).build())
                 .addAction(new Notification.Action.Builder(
-                        playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                        playing ? R.drawable.ic_pause_watr : R.drawable.ic_stat_watr,
                         playing ? "إيقاف" : "تشغيل", act(ACTION_TOGGLE)).build())
                 .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_media_next, "التالي", act(ACTION_NEXT)).build());
+                        R.drawable.ic_next_watr, "التالي", act(ACTION_NEXT)).build());
         Notification.MediaStyle style = new Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2);
         if (session != null) style.setMediaSession(session.getSessionToken());
         b.setStyle(style);

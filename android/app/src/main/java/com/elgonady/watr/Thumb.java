@@ -37,7 +37,7 @@ final class Thumb {
     private Thumb() { }
 
     static String key(Lib.Item it) {
-        return (it.video ? "v" : "a") + it.id;
+        return (it.video ? "v" : "a") + it.id + "_" + it.added;
     }
 
     /** يحط الغلاف في الـImageView لو موجود، وإلا يحمّله في الخلفية ويرجع يحطه. */
@@ -64,9 +64,7 @@ final class Thumb {
                         out = make(app, it);
                         if (out != null) save(f, out);
                     }
-                } catch (Throwable t) {
-                    Crash.note(app, "thumb " + k + " — " + t);
-                }
+                } catch (Throwable ignored) { }
                 final Bitmap bmp = out;
                 H.post(new Runnable() {
                     @Override public void run() {
@@ -105,22 +103,65 @@ final class Thumb {
         } catch (Throwable ignored) { }
     }
 
+    /**
+     * الغلاف: للفيديو فريم من الملف نفسه، وللصوت صورة الألبوم المدمجة.
+     * أي فشل هنا حالة متوقعة (ملف مش صورة، ترميز غريب) — بيرجع null والواجهة بترسم البديل،
+     * ومن غير ما يتسجل في شاشة الأخطاء.
+     */
     private static Bitmap make(Context c, Lib.Item it) {
         try {
-            if (Build.VERSION.SDK_INT >= 29 && it.uri != null) {
+            Bitmap b = it.video ? videoArt(c, it) : audioArt(c, it);
+            if (b != null) return square(b);
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    private static Bitmap videoArt(Context c, Lib.Item it) {
+        if (it.uri == null) return null;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
                 Bitmap b = c.getContentResolver().loadThumbnail(it.uri, new Size(PX, PX), null);
-                if (b != null) return square(b);
+                if (b != null) return b;
             }
-            if (it.video) {
-                Bitmap b = android.provider.MediaStore.Video.Thumbnails.getThumbnail(
-                        c.getContentResolver(), it.id,
-                        android.provider.MediaStore.Video.Thumbnails.MINI_KIND, null);
-                if (b != null) return square(b);
-            }
-        } catch (Throwable t) {
-            Crash.note(c, "thumb make " + it.id + " — " + t);
+        } catch (Throwable ignored) { }
+        try {
+            Bitmap b = android.provider.MediaStore.Video.Thumbnails.getThumbnail(
+                    c.getContentResolver(), it.id,
+                    android.provider.MediaStore.Video.Thumbnails.MINI_KIND, null);
+            if (b != null) return b;
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    private static Bitmap audioArt(Context c, Lib.Item it) {
+        if (it.uri == null) return null;
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            r.setDataSource(c, it.uri);
+            byte[] art = r.getEmbeddedPicture();
+            if (art != null && art.length > 0) return small(art);
+        } catch (Throwable ignored) { }
+        finally {
+            try { r.release(); } catch (Throwable ignored) { }
         }
         return null;
+    }
+
+    /** يفكّ الصورة بحجم مناسب من غير ما يحمّل الأبعاد الكاملة في الرام. */
+    private static Bitmap small(byte[] data) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            int s = 1;
+            int m = Math.max(o.outWidth, o.outHeight);
+            while (m / s > PX * 2) s *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = s;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, o2);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** يقصّ الغلاف مربّع من النص عشان مايتشوّهش. */

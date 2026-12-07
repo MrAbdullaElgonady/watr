@@ -28,13 +28,17 @@ final class Playback {
     private static ExoPlayer exo;
     private static List<Lib.Item> queue = new ArrayList<>();
     private static int index = -1;
-    private static Listener listener;
+    private static final java.util.concurrent.CopyOnWriteArrayList<Listener> LISTENERS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static Listener uiListener;
     private static android.content.Context ctxRef;
     private static final Handler H = new Handler(Looper.getMainLooper());
     private static final Runnable TICK = new Runnable() {
         @Override public void run() {
-            if (exo != null && listener != null) {
-                listener.onState(exo.isPlaying(), exo.getCurrentPosition(), Math.max(0, exo.getDuration()));
+            if (exo != null) {
+                for (Listener l : LISTENERS) {
+                    try { l.onState(exo.isPlaying(), exo.getCurrentPosition(), Math.max(0, exo.getDuration())); } catch (Throwable ignored) { }
+                }
             }
             H.postDelayed(this, 500);
         }
@@ -51,13 +55,19 @@ final class Playback {
                 @Override public void onPlaybackStateChanged(int state) { emitState(); }
                 @Override public void onPlayerError(PlaybackException e) { fail(e); }
                 @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize s) {
-                    if (listener != null && s != null && s.width > 0 && s.height > 0) {
-                        listener.onVideoSize(s.width, s.height);
+                    if (s != null && s.width > 0 && s.height > 0) {
+                        for (Listener l : LISTENERS) {
+                            try { l.onVideoSize(s.width, s.height); } catch (Throwable ignored) { }
+                        }
                     }
                 }
                 @Override public void onMediaItemTransition(MediaItem item, int reason) {
                     index = exo.getCurrentMediaItemIndex();
-                    if (listener != null && index >= 0 && index < queue.size()) listener.onTrack(index, queue.get(index));
+                    if (index >= 0 && index < queue.size()) {
+                        for (Listener l : LISTENERS) {
+                            try { l.onTrack(index, queue.get(index)); } catch (Throwable ignored) { }
+                        }
+                    }
                 }
             });
             H.postDelayed(TICK, 500);
@@ -65,7 +75,23 @@ final class Playback {
         return exo;
     }
 
-    static void setListener(Listener l) { listener = l; }
+    /** مستمع واحد للواجهة: بيتبدّل مع كل شاشة، من غير ما يمسح مستمع الخدمة. */
+    static void setUiListener(Listener l) {
+        if (uiListener != null) LISTENERS.remove(uiListener);
+        uiListener = l;
+        if (l != null) LISTENERS.add(l);
+    }
+
+    /** مستمع إضافي بيفضل موجود (الخدمة الأمامية). */
+    static void addListener(Listener l) {
+        if (l != null && !LISTENERS.contains(l)) LISTENERS.add(l);
+    }
+
+    static void setListener(Listener l) {
+        LISTENERS.clear();
+        uiListener = null;
+        if (l != null) LISTENERS.add(l);
+    }
 
     static Lib.Item current() {
         return (index >= 0 && index < queue.size()) ? queue.get(index) : null;
@@ -88,7 +114,11 @@ final class Playback {
         p.setMediaItems(mis, index, 0);
         p.prepare();
         p.play();
-        if (listener != null && index >= 0 && index < queue.size()) listener.onTrack(index, queue.get(index));
+        if (index >= 0 && index < queue.size()) {
+            for (Listener l : LISTENERS) {
+                try { l.onTrack(index, queue.get(index)); } catch (Throwable ignored) { }
+            }
+        }
     }
 
     static void playPause(Context c) {
@@ -210,20 +240,40 @@ final class Playback {
     }
 
     private static void emitState() {
-        if (listener != null && exo != null) {
-            listener.onState(exo.isPlaying(), exo.getCurrentPosition(), Math.max(0, exo.getDuration()));
+        if (exo != null) {
+            for (Listener l : LISTENERS) {
+                try { l.onState(exo.isPlaying(), exo.getCurrentPosition(), Math.max(0, exo.getDuration())); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private static String causeChain(PlaybackException e) {
+        try {
+            StringBuilder b = new StringBuilder();
+            Throwable t = e.getCause();
+            int n = 0;
+            while (t != null && n < 5) {
+                b.append(" <- ").append(t.getClass().getSimpleName()).append(": ").append(t.getMessage());
+                t = t.getCause();
+                n++;
+            }
+            return b.toString();
+        } catch (Throwable x) {
+            return "";
         }
     }
 
     private static void fail(final PlaybackException e) {
         final Lib.Item it = current();
-        try { Crash.note(ctxRef, "player error " + e.errorCode + " — " + e.getMessage()); } catch (Throwable ignored) { }
+        try { Crash.note(ctxRef, "player error " + e.errorCode + " " + PlaybackException.getErrorCodeName(e.errorCode) + " — " + e.getMessage() + causeChain(e)); } catch (Throwable ignored) { }
         new Thread(new Runnable() {
             @Override public void run() {
                 final String detail = it == null ? "" : Probe.describe(ctxRef, it);
                 final String msg = message(e, detail);
                 H.post(new Runnable() { @Override public void run() {
-                    if (listener != null) listener.onError(msg);
+                    for (Listener l : LISTENERS) {
+                        try { l.onError(msg); } catch (Throwable ignored) { }
+                    }
                 }});
             }
         }, "watr-probe").start();
