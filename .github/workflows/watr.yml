@@ -57,7 +57,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
-          VERSION_CODE=$((1000 + ${{ github.run_number }})) VERSION_NAME=1.0 ./build.sh
+          VERSION_CODE=$((1000 + ${{ github.run_number }})) VERSION_NAME=1.0.${{ github.run_number }} ./build.sh
       - uses: actions/upload-artifact@v4
         with: { name: watr-apk, path: android/out/Watr.apk, retention-days: 3 }
 
