@@ -38,9 +38,62 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Unpack the 1.0.21 source bundle
+      - name: Fetch the Arabic font (Noto Kufi Arabic)
         run: |
-          if [ -f watr-src-1021.zip ]; then unzip -q -o watr-src-1021.zip -d . ; fi
+          mkdir -p android/app/src/main/assets/fonts
+          cd android/app/src/main/assets/fonts
+          curl -sSL -o NotoKufiArabic.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/notokufiarabic/NotoKufiArabic%5Bwght%5D.ttf"
+          echo "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e  NotoKufiArabic.ttf" | sha256sum -c -
+      - name: Generate the launcher icons
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PYEOF'
+          from PIL import Image, ImageDraw, ImageFont
+          import os
+          FONT = 'android/app/src/main/assets/fonts/NotoKufiArabic.ttf'
+          SIZES = {'mdpi':108,'hdpi':162,'xhdpi':216,'xxhdpi':324,'xxxhdpi':432}
+
+          def gradient(size, c1=(92,127,69), c2=(47,74,36)):
+              im = Image.new('RGB', (size, size)); d = ImageDraw.Draw(im)
+              for y in range(size):
+                  t = y/(size-1)
+                  d.line([(0,y),(size,y)], fill=tuple(int(c1[i]+(c2[i]-c1[i])*t) for i in range(3)))
+              return im
+
+          def pattern(size, alpha=18):
+              ov = Image.new('RGBA', (size,size), (0,0,0,0)); d = ImageDraw.Draw(ov)
+              step = size/6.0
+              for i in range(-1,7):
+                  for j in range(-1,7):
+                      cx, cy, r = i*step, j*step, step*0.5
+                      d.arc([cx-r,cy-r,cx+r,cy+r], 0, 360, fill=(255,255,255,alpha), width=max(1,size//160))
+              return ov
+
+          def fg(size):
+              im = Image.new('RGBA', (size,size), (0,0,0,0))
+              im.alpha_composite(pattern(size))
+              d = ImageDraw.Draw(im)
+              f = ImageFont.truetype(FONT, int(size*0.44))
+              bb = d.textbbox((0,0), 'و', font=f)
+              w, h = bb[2]-bb[0], bb[3]-bb[1]
+              d.text(((size-w)/2-bb[0], (size-h)/2-bb[1]), 'و', font=f, fill=(232,217,168,255))
+              return im
+
+          def mask(size, ratio=0.235):
+              m = Image.new('L', (size,size), 0); d = ImageDraw.Draw(m)
+              d.rounded_rectangle([0,0,size-1,size-1], radius=int(size*ratio), fill=255)
+              return m
+
+          for name, size in SIZES.items():
+              d = 'android/app/src/main/res/mipmap-' + name
+              os.makedirs(d, exist_ok=True)
+              f = fg(size)
+              f.save(d + '/ic_launcher_fg.png')
+              full = gradient(size).convert('RGBA'); full.alpha_composite(f)
+              legacy = full.copy(); legacy.putalpha(mask(size))
+              legacy.save(d + '/ic_launcher.png')
+          print('icons generated')
+          PYEOF
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - name: Install Android build-tools
