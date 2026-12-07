@@ -65,9 +65,14 @@ public class MainActivity extends Activity {
     private android.widget.SeekBar vbar;
     private Button vtoggle;
     private boolean dragging;
+    private Button vspd;
     private long vdur;
     private View homeRoot;
     private final List<Lib.Item> lastQueue = new ArrayList<>();
+    private LinearLayout resumeCard;
+    private TextView resumeTitle;
+    private TextView resumeMeta;
+    private final android.os.Handler uiH = new android.os.Handler(android.os.Looper.getMainLooper());
     private int screen = 0; // 0 = الرئيسية، 1 = قوائم التشغيل، 2 = قائمة واحدة
 
     @Override protected void onCreate(Bundle b) {
@@ -181,6 +186,19 @@ public class MainActivity extends Activity {
         });
         nav.addView(plBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
+        Button favBtn = new Button(this);
+        favBtn.setText("المفضلة");
+        favBtn.setAllCaps(false);
+        favBtn.setTextSize(12);
+        favBtn.setTextColor(Color.WHITE);
+        favBtn.setBackgroundColor(GREEN2);
+        favBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showFavorites(); }
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        flp.leftMargin = dp(6);
+        nav.addView(favBtn, flp);
+
         Button qBtn = new Button(this);
         qBtn.setText("قائمة الانتظار");
         qBtn.setAllCaps(false);
@@ -201,6 +219,30 @@ public class MainActivity extends Activity {
         banner.setBackgroundColor(0xFFD6E5BC);
         banner.setPadding(dp(16), dp(12), dp(16), dp(12));
         root.addView(banner);
+
+        resumeCard = new LinearLayout(this);
+        resumeCard.setOrientation(LinearLayout.VERTICAL);
+        resumeCard.setBackgroundColor(Color.WHITE);
+        resumeCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        resumeCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rcp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcp.setMargins(dp(14), dp(10), dp(14), 0);
+        root.addView(resumeCard, rcp);
+        resumeCard.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { resumeLast(); }
+        });
+
+        resumeTitle = new TextView(this);
+        resumeTitle.setTextSize(15);
+        resumeTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        resumeTitle.setTextColor(0xFF1E2A1B);
+        resumeCard.addView(resumeTitle);
+
+        resumeMeta = new TextView(this);
+        resumeMeta.setTextSize(12);
+        resumeMeta.setTextColor(GREEN2);
+        resumeCard.addView(resumeMeta);
 
         search = new EditText(this);
         search.setHint("دوّر على ملف أو مجلد");
@@ -239,7 +281,7 @@ public class MainActivity extends Activity {
         });
         list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
-                addToPlaylist(shown.get(pos));
+                itemMenu(shown.get(pos));
                 return true;
             }
         });
@@ -299,13 +341,28 @@ public class MainActivity extends Activity {
             bottom.setPadding(dp(20), dp(12), dp(20), dp(20));
             vbar = new android.widget.SeekBar(this);
             bottom.addView(vbar);
+            LinearLayout vrow = new LinearLayout(this);
+            vrow.setOrientation(LinearLayout.HORIZONTAL);
+            vrow.setGravity(Gravity.CENTER);
+
             vtoggle = new Button(this);
             vtoggle.setText("إيقاف");
             vtoggle.setAllCaps(false);
-            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+            vrow.addView(vtoggle, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            vspd = new Button(this);
+            vspd.setText("السرعة · " + speedLabel(Playback.currentSpeed()));
+            vspd.setAllCaps(false);
+            vspd.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { speedDialog(false); }
+            });
+            LinearLayout.LayoutParams vsp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            bp.gravity = Gravity.CENTER;
-            bottom.addView(vtoggle, bp);
+            vsp.leftMargin = dp(10);
+            vrow.addView(vspd, vsp);
+            bottom.addView(vrow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
             box.addView(bottom, new android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
             vbar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
@@ -351,7 +408,7 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if (videoBox != null) { hideVideo(); return; }
         if (screen == 2) { showPlaylists(); return; }
-        if (screen == 1) { goHome(); return; }
+        if (screen == 1 || screen == 3) { goHome(); return; }
         super.onBackPressed();
     }
 
@@ -426,6 +483,7 @@ public class MainActivity extends Activity {
             final int i = Math.max(0, Math.min(idx, q.size() - 1));
             lastQueue.clear();
             lastQueue.addAll(q);
+            Mem.touch(this, Pl.trackId(q.get(Math.max(0, Math.min(idx, q.size() - 1)))));
             Lib.Item it = q.get(i);
             if (it.video) {
                 showVideo(q, i);
@@ -434,6 +492,14 @@ public class MainActivity extends Activity {
                 s.setAction(MediaService.ACTION_PLAY_LIST);
                 MediaService.setPending(q, i);
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
+                final long at = Mem.pos(this, Pl.trackId(it));
+                if (at > 3000) {
+                    uiH.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            if (Playback.current() == it) Playback.seek(MainActivity.this, at);
+                        }
+                    }, 1200);
+                }
             }
         } catch (Throwable t) { showFatal(t); }
     }
@@ -573,7 +639,7 @@ public class MainActivity extends Activity {
 
                     Lib.Item it = data.get(pos);
                     TextView t = new TextView(MainActivity.this);
-                    t.setText((it.video ? "🎬 " : "🎵 ") + it.title);
+                    t.setText(it.title);
                     t.setTextSize(15);
                     t.setTextColor(0xFF1E2A1B);
                     row.addView(t);
@@ -655,6 +721,7 @@ public class MainActivity extends Activity {
         String base = all.isEmpty() ? "مشغل الصوت والفيديو" : all.size() + " ملف في مكتبتك";
         int pl = Legacy.playlists(MainActivity.this);
         sub.setText(pl > 0 ? base + " · " + pl + " قائمة محفوظة" : base);
+        refreshResume();
     }
 
     private class Adapter extends BaseAdapter {
@@ -675,14 +742,14 @@ public class MainActivity extends Activity {
 
             Lib.Item it = shown.get(pos);
             TextView t = new TextView(MainActivity.this);
-            t.setText((it.video ? "🎬 " : "🎵 ") + it.title);
+            t.setText((Mem.isFav(MainActivity.this, Pl.trackId(it)) ? "★ " : "") + it.title);
             t.setTextSize(16);
             t.setTextColor(0xFF1E2A1B);
             t.setTypeface(Typeface.DEFAULT_BOLD);
             row.addView(t);
 
             TextView m = new TextView(MainActivity.this);
-            m.setText(it.folder + " · " + it.ext.toUpperCase());
+            m.setText(metaOf(it));
             m.setTextSize(12);
             m.setTextColor(GREEN2);
             row.addView(m);
@@ -828,8 +895,8 @@ public class MainActivity extends Activity {
     /* ---------- قائمة الانتظار + مؤقت النوم + السرعة ---------- */
     private void showQueue() {
         try {
-            screen = 2;
-            LinearLayout box = screenShell("قائمة الانتظار", true);
+            screen = 3;
+            LinearLayout box = screenShell("قائمة الانتظار", false);
             final List<Lib.Item> q = new ArrayList<>(lastQueue);
 
             LinearLayout tools = new LinearLayout(this);
@@ -855,7 +922,7 @@ public class MainActivity extends Activity {
             spd.setTextColor(Color.WHITE);
             spd.setBackgroundColor(GREEN2);
             spd.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { speedDialog(); }
+                @Override public void onClick(View v) { speedDialog(true); }
             });
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             slp.leftMargin = dp(8);
@@ -905,7 +972,7 @@ public class MainActivity extends Activity {
                     row.setLayoutParams(lp);
 
                     TextView t = new TextView(MainActivity.this);
-                    t.setText((pos + 1) + ". " + (it.video ? "🎬 " : "🎵 ") + it.title);
+                    t.setText((pos + 1) + ". " + it.title);
                     t.setTextSize(15);
                     t.setTextColor(0xFF1E2A1B);
                     row.addView(t);
@@ -921,8 +988,231 @@ public class MainActivity extends Activity {
             lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                 @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { play(data, pos); }
             });
+            lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+                @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
+                    queueMenu(pos);
+                    return true;
+                }
+            });
             box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            Button clear = new Button(this);
+            clear.setText("تفريغ قائمة الانتظار");
+            clear.setAllCaps(false);
+            clear.setTextColor(GREEN);
+            clear.setBackgroundColor(CARD);
+            clear.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    lastQueue.clear();
+                    Playback.stop(MainActivity.this);
+                    showQueue();
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+            clp.setMargins(dp(14), dp(6), dp(14), dp(12));
+            box.addView(clear, clp);
             swap(box);
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    private void queueMenu(final int pos) {
+        try {
+            final List<Lib.Item> q = new ArrayList<>(lastQueue);
+            if (pos < 0 || pos >= q.size()) return;
+            final String[] opts = {"قدّم للأعلى", "أخّر لأسفل", "احذف من قائمة الانتظار"};
+            new AlertDialog.Builder(this)
+                    .setTitle(q.get(pos).title)
+                    .setItems(opts, new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            Lib.Item cur = Playback.current();
+                            long at = Playback.position();
+                            boolean wasPlaying = Playback.isPlaying();
+                            if (w == 0) {
+                                if (pos == 0) return;
+                                java.util.Collections.swap(q, pos, pos - 1);
+                            } else if (w == 1) {
+                                if (pos >= q.size() - 1) return;
+                                java.util.Collections.swap(q, pos, pos + 1);
+                            } else if (w == 2) {
+                                q.remove(pos);
+                            }
+                            lastQueue.clear();
+                            lastQueue.addAll(q);
+                            if (q.isEmpty()) {
+                                Playback.stop(MainActivity.this);
+                                showQueue();
+                                return;
+                            }
+                            int idx = 0;
+                            if (cur != null) {
+                                int k = q.indexOf(cur);
+                                idx = k >= 0 ? k : 0;
+                            }
+                            play(q, idx);
+                            final long resumeAt = at;
+                            final boolean playing = wasPlaying;
+                            uiH.postDelayed(new Runnable() {
+                                @Override public void run() {
+                                    if (resumeAt > 1000) Playback.seek(MainActivity.this, resumeAt);
+                                    if (!playing) Playback.pause(MainActivity.this);
+                                }
+                            }, 900);
+                            showQueue();
+                        }
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    private String metaOf(Lib.Item it) {
+        String kind = it.video ? "فيديو" : "صوت";
+        String ext = it.ext == null || it.ext.isEmpty() ? "" : " · " + it.ext.toUpperCase();
+        String folder = it.folder == null || it.folder.isEmpty() ? "" : " · " + it.folder;
+        return kind + ext + folder;
+    }
+
+    private void itemMenu(final Lib.Item it) {
+        try {
+            final String id = Pl.trackId(it);
+            final boolean fav = Mem.isFav(this, id);
+            final String[] opts = {
+                    fav ? "شيل من المفضلة" : "ضيف للمفضلة",
+                    "ضيف لقائمة تشغيل",
+                    "ضيف لقائمة الانتظار",
+                    "شغّل دلوقتي"
+            };
+            new AlertDialog.Builder(this)
+                    .setTitle(it.title)
+                    .setItems(opts, new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            if (w == 0) {
+                                Mem.toggleFav(MainActivity.this, id);
+                                filter(search.getText().toString());
+                                toast(fav ? "اتشال من المفضلة" : "اتضاف للمفضلة");
+                            } else if (w == 1) {
+                                addToPlaylist(it);
+                            } else if (w == 2) {
+                                lastQueue.add(it);
+                                toast("اتضاف لقائمة الانتظار");
+                            } else {
+                                play(new ArrayList<Lib.Item>(shown), shown.indexOf(it));
+                            }
+                        }
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    /* ---------- المفضلة ---------- */
+    private void showFavorites() {
+        try {
+            screen = 2;
+            List<Lib.Item> items = new ArrayList<>();
+            for (Lib.Item it : all) {
+                if (Mem.isFav(this, Pl.trackId(it))) items.add(it);
+            }
+            showItemList("المفضلة", items, "مفيش مفضلة لسه — اضغط مطوّل على أي مقطع واختار «ضيف للمفضلة».");
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    /** شاشة قائمة مقاطع بسيطة (مفضلة/آخر ما شغّلت). */
+    private void showItemList(String title, final List<Lib.Item> items, String emptyMsg) {
+        LinearLayout box = screenShell(title, false);
+        if (items.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText(emptyMsg);
+            none.setTextSize(15);
+            none.setTextColor(GREEN2);
+            none.setPadding(dp(20), dp(24), dp(20), dp(24));
+            box.addView(none);
+            swap(box);
+            return;
+        }
+        ListView lv = new ListView(this);
+        lv.setDividerHeight(0);
+        lv.setBackgroundColor(CREAM);
+        final List<Lib.Item> data = items;
+        lv.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return data.size(); }
+            @Override public Object getItem(int i) { return data.get(i); }
+            @Override public long getItemId(int i) { return data.get(i).id; }
+            @Override public View getView(int pos, View v, ViewGroup parent) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(16), dp(12), dp(16), dp(12));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.WHITE);
+                bg.setCornerRadius(dp(14));
+                row.setBackground(bg);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(dp(12), dp(4), dp(12), dp(4));
+                row.setLayoutParams(lp);
+                Lib.Item it = data.get(pos);
+                TextView t = new TextView(MainActivity.this);
+                t.setText(it.title);
+                t.setTextSize(15);
+                t.setTextColor(0xFF1E2A1B);
+                row.addView(t);
+                TextView m = new TextView(MainActivity.this);
+                m.setText(metaOf(it));
+                m.setTextSize(12);
+                m.setTextColor(GREEN2);
+                row.addView(m);
+                return row;
+            }
+        });
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { play(data, pos); }
+        });
+        lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
+                itemMenu(data.get(pos));
+                return true;
+            }
+        });
+        box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        swap(box);
+    }
+
+    /* ---------- كمّل من حيث وقفت ---------- */
+    private void refreshResume() {
+        try {
+            Lib.Item last = null;
+            String lastId = Mem.last(this);
+            if (lastId != null) {
+                for (Lib.Item it : all) {
+                    if (Pl.trackId(it).equals(lastId)) { last = it; break; }
+                }
+            }
+            if (last == null) {
+                resumeCard.setVisibility(View.GONE);
+                return;
+            }
+            long pos = Mem.pos(this, lastId);
+            resumeTitle.setText("كمّل من حيث وقفت · " + last.title);
+            String at = pos > 3000 ? "من " + (pos / 60000) + ":" + String.format(Locale.US, "%02d", (pos / 1000) % 60) : "من الأول";
+            resumeMeta.setText(metaOf(last) + " · " + at);
+            resumeCard.setVisibility(View.VISIBLE);
+        } catch (Throwable t) {
+            Log.w("resume card: " + t);
+        }
+    }
+
+    private void resumeLast() {
+        try {
+            String lastId = Mem.last(this);
+            if (lastId == null) return;
+            for (int i = 0; i < all.size(); i++) {
+                if (Pl.trackId(all.get(i)).equals(lastId)) {
+                    List<Lib.Item> q = new ArrayList<>(all);
+                    play(q, i);
+                    return;
+                }
+            }
         } catch (Throwable t) { showFatal(t); }
     }
 
@@ -951,7 +1241,7 @@ public class MainActivity extends Activity {
         } catch (Throwable t) { showFatal(t); }
     }
 
-    private void speedDialog() {
+    private void speedDialog(final boolean back) {
         try {
             final float[] speeds = {0.75f, 1f, 1.25f, 1.5f, 2f};
             final String[] labels = {"أبطأ ٠٫٧٥×", "عادي ١×", "أسرع ١٫٢٥×", "أسرع ١٫٥×", "ضعف ٢×"};
@@ -961,12 +1251,96 @@ public class MainActivity extends Activity {
                         @Override public void onClick(DialogInterface d, int which) {
                             Playback.speed(MainActivity.this, speeds[which]);
                             toast("السرعة " + speedLabel(speeds[which]));
-                            showQueue();
+                            if (back) showQueue();
+                            else if (vspd != null) vspd.setText("السرعة · " + speedLabel(speeds[which]));
                         }
                     })
                     .setNegativeButton("رجوع", null)
                     .show();
         } catch (Throwable t) { showFatal(t); }
+    }
+
+    /** مخزن صغير: المفضلة، آخر مقطع شغّلته، وموضع التوقف. */
+    static final class Mem {
+        private static final String FAVS = "favs";
+        private static final String RECENT = "recent";
+        private static final String POS = "pos";
+
+        private Mem() { }
+
+        private static android.content.SharedPreferences sp(Context c) {
+            return c.getSharedPreferences("watr_native", Context.MODE_PRIVATE);
+        }
+
+        static List<String> list(Context c, String key) {
+            List<String> out = new ArrayList<String>();
+            try {
+                String raw = sp(c).getString(key, null);
+                if (raw == null || raw.isEmpty()) return out;
+                JSONArray a = new JSONArray(raw);
+                for (int i = 0; i < a.length(); i++) {
+                    String x = a.optString(i, null);
+                    if (x != null && !x.isEmpty()) out.add(x);
+                }
+            } catch (Throwable t) {
+                Log.w("mem read " + key + ": " + t);
+            }
+            return out;
+        }
+
+        static void save(Context c, String key, List<String> v) {
+            try {
+                JSONArray a = new JSONArray();
+                for (String x : v) a.put(x);
+                sp(c).edit().putString(key, a.toString()).apply();
+            } catch (Throwable t) {
+                Log.w("mem save " + key + ": " + t);
+            }
+        }
+
+        static boolean isFav(Context c, String id) {
+            return list(c, FAVS).contains(id);
+        }
+
+        static void toggleFav(Context c, String id) {
+            List<String> v = list(c, FAVS);
+            if (v.contains(id)) v.remove(id); else v.add(0, id);
+            save(c, FAVS, v);
+        }
+
+        static String last(Context c) {
+            List<String> r = list(c, RECENT);
+            return r.isEmpty() ? null : r.get(0);
+        }
+
+        static void touch(Context c, String id) {
+            List<String> r = list(c, RECENT);
+            r.remove(id);
+            r.add(0, id);
+            while (r.size() > 30) r.remove(r.size() - 1);
+            save(c, RECENT, r);
+        }
+
+        static long pos(Context c, String id) {
+            try {
+                String raw = sp(c).getString(POS, null);
+                if (raw == null || raw.isEmpty()) return 0;
+                return new JSONObject(raw).optLong(id, 0);
+            } catch (Throwable t) {
+                return 0;
+            }
+        }
+
+        static void savePos(Context c, String id, long ms) {
+            try {
+                String raw = sp(c).getString(POS, null);
+                JSONObject o = raw == null || raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+                o.put(id, ms);
+                sp(c).edit().putString(POS, o.toString()).apply();
+            } catch (Throwable t) {
+                Log.w("mem pos: " + t);
+            }
+        }
     }
 
     /**
