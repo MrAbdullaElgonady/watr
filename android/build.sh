@@ -10,7 +10,7 @@ export PATH="$JAVA_HOME/bin:$BT:$PATH"
 VC="${VERSION_CODE:-1}"
 VN="${VERSION_NAME:-1.0}"
 
-if [ ! -d libs ] && [ -x ./fetch-libs.sh ]; then ./fetch-libs.sh; fi
+if [ ! -d libs ] && [ -f ./fetch-libs.sh ]; then bash ./fetch-libs.sh; fi
 rm -rf build out
 mkdir -p build/res build/gen build/classes build/dex out app/src/main/assets
 rm -rf app/src/main/assets/ui
