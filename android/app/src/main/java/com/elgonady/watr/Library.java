@@ -58,18 +58,25 @@ public final class Library {
             collect(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, false, out, seen);
         } catch (Throwable t) { Log.w("scan video: " + t); }
         try {
-            scanTree(new File(Environment.getExternalStorageDirectory(), ""), out, seen, 0);
+            boolean canWalk = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
+            if (canWalk) scanTree(new File(Environment.getExternalStorageDirectory(), ""), out, seen, 0);
         } catch (Throwable t) { Log.w("scan tree: " + t); }
         return out;
     }
 
     private static void collect(Context ctx, Uri uri, boolean audio, JSONArray out, Set<String> seen) {
-        String[] cols = {
+        String[] base = {
                 MediaStore.MediaColumns._ID, MediaStore.MediaColumns.TITLE,
                 MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATA,
                 MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED,
                 MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DURATION
         };
+        String[] cols = base;
+        if (audio) {
+            cols = Arrays.copyOf(base, base.length + 2);
+            cols[base.length] = MediaStore.Audio.Media.ARTIST;
+            cols[base.length + 1] = MediaStore.Audio.Media.ALBUM;
+        }
         Cursor c = null;
         try {
             c = ctx.getContentResolver().query(uri, cols, null, null,
@@ -95,8 +102,8 @@ public final class Library {
                 o.put("dur", dur);
                 String mime = str(c, 6);
                 o.put("mime", mime == null ? "" : mime);
-                o.put("artist", audio ? safeArtist(ctx, c.getLong(0)) : "");
-                o.put("album", audio ? safeAlbum(ctx, c.getLong(0)) : "");
+                o.put("artist", audio ? clean(str(c, 8)) : "");
+                o.put("album", audio ? clean(str(c, 9)) : "");
                 out.put(o);
                 seen.add(path);
             }
@@ -105,6 +112,12 @@ public final class Library {
         } finally {
             if (c != null) try { c.close(); } catch (Throwable ignored) { }
         }
+    }
+
+    private static String clean(String v) {
+        if (v == null) return "";
+        v = v.trim();
+        return "<unknown>".equals(v) ? "" : v;
     }
 
     private static String safeArtist(Context ctx, long id) {
@@ -158,7 +171,7 @@ public final class Library {
 
     /** يمشي على شجرة التخزين ويلقط الملفات اللي MediaStore سابها. */
     private static void scanTree(File dir, JSONArray out, Set<String> seen, int depth) {
-        if (depth > 8 || dir == null) return;
+        if (depth > 8 || dir == null || out.length() > 3000) return;
         File[] files = dir.listFiles();
         if (files == null) return;
         for (File f : files) {
