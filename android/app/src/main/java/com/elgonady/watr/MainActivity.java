@@ -1812,20 +1812,15 @@ public class MainActivity extends Activity {
         } catch (Throwable t) { return v; }
     }
 
-    /* ---------- شاشة الفيديو: VideoView → ExoPlayer → مشغل النظام ---------- */
-    private android.widget.VideoView vv;
-    private android.view.SurfaceView vsurf;
-    private android.widget.FrameLayout varea;
-    private LinearLayout vpanel;
-    private android.widget.SeekBar vseek;
+    /* ---------- شاشة الفيديو: ExoPlayer + SurfaceView (نفس مسار 1.0.20 اللي كان بيعرض) ---------- */
+    private android.widget.FrameLayout vwrap;
+    private android.widget.FrameLayout vcontainer;
+    private android.widget.LinearLayout vpanel;
     private Lib.Item vItem;
     private List<Lib.Item> vQueue = new ArrayList<>();
     private int vIndex = 0;
     private boolean vFill = false;
-    private boolean vdrag = false;
-    private long vdurMs = 0;
     private long vLastTouch = 0;
-    private int vEngine = 0; /* 0 = VideoView، 1 = ExoPlayer، 2 = مشغل النظام */
     private Playback.Listener vpl;
 
     private LinearLayout.LayoutParams chipLp() {
@@ -1835,7 +1830,7 @@ public class MainActivity extends Activity {
         return p;
     }
 
-    /** زرار تحكم: 44dp ارتفاع، سطر واحد، عرضه حسب محتواه، من غير أي weight. */
+    /** زرار تحكم: 44dp ارتفاع، سطر واحد، عرضه حسب محتواه. */
     private Button vbtn(String label, View.OnClickListener l) {
         Button b = new Button(this);
         darkChip(b, label);
@@ -1854,24 +1849,16 @@ public class MainActivity extends Activity {
         @Override public void run() {
             try {
                 if (videoBox == null) return;
-                long pos = -1;
-                long dur = vdurMs;
-                if (vEngine == 0 && vv != null) {
-                    try { pos = vv.getCurrentPosition(); } catch (Throwable ignored) { }
-                    try { long d = vv.getDuration(); if (d > 0) dur = d; } catch (Throwable ignored) { }
-                    try { if (vtoggle != null) vtoggle.setText(vv.isPlaying() ? "إيقاف" : "تشغيل"); } catch (Throwable ignored) { }
-                } else if (vEngine == 1) {
-                    pos = Playback.position();
-                    long d = Playback.duration();
-                    if (d > 0) dur = d;
+                long pos = Playback.position();
+                long dur = Playback.duration();
+                if (dur > 0) vdur = dur;
+                if (vpos != null) vpos.setText(vTime(pos));
+                if (vdurLabel != null) vdurLabel.setText(vTime(vdur));
+                if (!dragging && vbar != null && vdur > 0) {
+                    vbar.setProgress((int) Math.min(1000, pos * 1000 / vdur));
                 }
-                if (dur > 0) vdurMs = dur;
-                if (vpos != null && pos >= 0) vpos.setText(vTime(pos));
-                if (vdurLabel != null) vdurLabel.setText(vTime(vdurMs));
-                if (!vdrag && vseek != null && vdurMs > 0 && pos >= 0) {
-                    vseek.setProgress((int) Math.min(1000, pos * 1000 / vdurMs));
-                }
-                if (vpanel != null && vpanel.getVisibility() == View.VISIBLE && !vdrag
+                if (vtoggle != null) vtoggle.setText(Playback.isPlaying() ? "إيقاف" : "تشغيل");
+                if (vpanel != null && vpanel.getVisibility() == View.VISIBLE && !dragging
                         && System.currentTimeMillis() - vLastTouch > 3000) {
                     vpanel.setVisibility(View.GONE);
                 }
@@ -1880,94 +1867,59 @@ public class MainActivity extends Activity {
         }
     };
 
-    private void vlog(String engine, String result) {
+    private void vlog(String what, String result) {
         try {
             Lib.Item it = vItem;
-            String line = "video " + engine + " " + result
+            Crash.note(this, "video " + what + " " + result
                     + " — " + (it == null ? "?" : it.title)
                     + " mime=" + (it == null ? "?" : it.mime)
                     + " size=" + (it == null ? 0 : it.size)
-                    + " " + (it == null ? "" : String.valueOf(it.uri));
-            Crash.note(this, line);
+                    + " " + (it == null ? "" : String.valueOf(it.uri)));
         } catch (Throwable ignored) { }
     }
 
-    private void saveEngine(int e) {
+    /** مقاس الحاوية حسب أبعاد الفيديو الحقيقية، والصورة جواها MATCH_PARENT. */
+    private void fitVideo(int vw, int vh) {
         try {
-            if (vItem == null) return;
-            prefs().edit().putString("vengine_" + vItem.id, e == 0 ? "exo" : (e == 1 ? "vv" : "sys")).apply();
-        } catch (Throwable ignored) { }
-    }
-
-    private int savedEngine() {
-        try {
-            if (vItem == null) return 0;
-            String v = prefs().getString("vengine_" + vItem.id, "exo");
-            if ("vv".equals(v)) return 1;
-            if ("sys".equals(v)) return 2;
-        } catch (Throwable ignored) { }
-        return 0;
-    }
-
-    private void startEngine(int e) {
-        try {
-            vEngine = e;
-            if (vItem == null) return;
-            if (e == 2) {
-                openExternal(vItem);
-                showBroken();
-                return;
+            if (vcontainer == null || vwrap == null) return;
+            if (vw <= 0 || vh <= 0) return;
+            int aw = vwrap.getWidth();
+            if (aw <= 0) aw = getResources().getDisplayMetrics().widthPixels;
+            int ah = vwrap.getHeight();
+            if (ah <= 0) ah = (int) (getResources().getDisplayMetrics().heightPixels * 0.6f);
+            int w2 = aw;
+            int h2 = (int) ((long) aw * vh / vw);
+            if (!vFill && h2 > ah) {
+                h2 = ah;
+                w2 = (int) ((long) ah * vw / vh);
             }
-            if (e == 0) {
-                /* ExoPlayer على SurfaceView حقيقي */
-                if (vv != null) {
-                    vv.setVisibility(View.GONE);
-                    try { vv.stopPlayback(); } catch (Throwable ignored) { }
-                }
-                if (vsurf == null) return;
-                vsurf.setVisibility(View.VISIBLE);
-                Playback.attachSurface(vsurf);
-                final List<Lib.Item> one = new ArrayList<>();
-                one.add(vItem);
-                vlog("ExoPlayer", "start with surface");
-                uiH.postDelayed(new Runnable() {
-                    @Override public void run() {
-                        try {
-                            if (videoBox == null || vEngine != 0) return;
-                            Playback.setQueue(MainActivity.this, one, 0);
-                            if (vtoggle != null) vtoggle.setText("إيقاف");
-                        } catch (Throwable t) {
-                            vlog("ExoPlayer", "start failed " + t);
-                        }
-                    }
-                }, 250);
-            } else {
-                /* VideoView كبديل */
-                try { Playback.pauseIfAny(); } catch (Throwable ignored) { }
-                if (vsurf != null) vsurf.setVisibility(View.GONE);
-                if (vv == null) return;
-                vv.setVisibility(View.VISIBLE);
-                vv.setVideoURI(vItem.uri);
-                vv.requestFocus();
-            }
-            vLastTouch = System.currentTimeMillis();
-            uiH.removeCallbacks(VTICK);
-            uiH.post(VTICK);
-        } catch (Throwable t) {
-            vlog("engine" + e, "start failed " + t);
-        }
+            android.widget.FrameLayout.LayoutParams p = new android.widget.FrameLayout.LayoutParams(
+                    Math.max(1, w2), Math.max(1, h2), Gravity.CENTER);
+            vcontainer.setLayoutParams(p);
+            vcontainer.requestLayout();
+        } catch (Throwable ignored) { }
     }
 
-    /** لو الملف مش قابل للتشغيل: رسالة واضحة + بديلين. */
+    private void seekBy(long deltaMs) {
+        try {
+            long dur = vdur > 0 ? vdur : Playback.duration();
+            long now = Playback.position();
+            long to = now + deltaMs;
+            if (to < 0) to = 0;
+            if (dur > 0 && to > dur - 200) to = Math.max(0, dur - 200);
+            Playback.seek(this, to);
+            if (vbar != null && dur > 0) vbar.setProgress((int) Math.min(1000, to * 1000 / dur));
+        } catch (Throwable ignored) { }
+    }
+
     private void showBroken() {
         try {
-            if (varea == null) return;
-            if (varea.findViewWithTag("broken") != null) return;
+            if (vcontainer == null) return;
+            if (vcontainer.findViewWithTag("broken") != null) return;
             LinearLayout card = new LinearLayout(this);
             card.setTag("broken");
             card.setOrientation(LinearLayout.VERTICAL);
             card.setGravity(Gravity.CENTER);
-            card.setPadding(dp(20), dp(20), dp(20), dp(20));
             TextView t = Components.text(this, "الملف ده مش قابل للتشغيل على الجهاز", Theme.T16, Color.WHITE, Theme.W_SEMIBOLD);
             t.setGravity(Gravity.CENTER);
             card.addView(t);
@@ -1983,57 +1935,28 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignored) { }
                 }
             }), chipLp());
-            varea.addView(card, new android.widget.FrameLayout.LayoutParams(
+            vcontainer.addView(card, new android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         } catch (Throwable ignored) { }
     }
 
-    private void fitVideo() {
+    /** يفتح الملف في مشغل النظام. */
+    private void openExternal(Lib.Item it) {
         try {
-            if (vv == null || varea == null) return;
-            android.view.ViewGroup.LayoutParams lp = vv.getLayoutParams();
-            if (!(lp instanceof android.widget.FrameLayout.LayoutParams)) return;
-            android.widget.FrameLayout.LayoutParams p = (android.widget.FrameLayout.LayoutParams) lp;
-            int aw = varea.getWidth();
-            if (aw <= 0) aw = getResources().getDisplayMetrics().widthPixels;
-            int ah = varea.getHeight();
-            p.width = aw;
-            if (vFill) {
-                p.height = ah > 0 ? ah : ViewGroup.LayoutParams.MATCH_PARENT;
-            } else {
-                int vw = 0, vh = 0;
-                try { if (vv != null) { vw = vv.getMeasuredWidth(); vh = vv.getMeasuredHeight(); } } catch (Throwable ignored) { }
-                if (vw > 0 && vh > 0 && ah > 0) {
-                    int h = (int) ((long) aw * vh / vw);
-                    p.height = Math.max(1, Math.min(h, ah));
-                } else {
-                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                }
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(it.uri, it.mime == null || it.mime.isEmpty() ? "video/*" : it.mime);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (Throwable t) {
+            try {
+                Intent i2 = new Intent(Intent.ACTION_VIEW);
+                i2.setDataAndType(it.uri, "video/*");
+                i2.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(i2, "افتح بمشغل النظام"));
+            } catch (Throwable t2) {
+                toast("مفيش مشغل تاني على الجهاز");
             }
-            p.gravity = Gravity.CENTER;
-            vv.setLayoutParams(p);
-            vv.requestLayout();
-        } catch (Throwable ignored) { }
-    }
-
-    private void seekBy(long deltaMs) {
-        try {
-            long dur = vdurMs;
-            long now = 0;
-            if (vEngine == 0 && vv != null) {
-                now = vv.getCurrentPosition();
-                if (dur <= 0) dur = vv.getDuration();
-            } else if (vEngine == 1) {
-                now = Playback.position();
-                if (dur <= 0) dur = Playback.duration();
-            }
-            long to = now + deltaMs;
-            if (to < 0) to = 0;
-            if (dur > 0 && to > dur - 200) to = Math.max(0, dur - 200);
-            if (vEngine == 0 && vv != null) vv.seekTo((int) to);
-            else if (vEngine == 1) Playback.seek(this, to);
-            if (vseek != null && dur > 0) vseek.setProgress((int) Math.min(1000, to * 1000 / dur));
-        } catch (Throwable ignored) { }
+        }
     }
 
     private void showVideo(final List<Lib.Item> q, final int idx) {
@@ -2049,19 +1972,18 @@ public class MainActivity extends Activity {
                 return;
             }
             hideVideo();
-            Playback.pauseIfAny();
             vQueue = new ArrayList<>(q);
             vIndex = at;
             vItem = item;
             vFill = false;
-            vdurMs = 0;
-            vEngine = 0;
+            vdur = 0;
 
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setBackgroundColor(Color.BLACK);
             col.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
+            /* الهيدر: إغلاق يمين، الاسم في النص، والنوع تحته */
             android.widget.FrameLayout top = new android.widget.FrameLayout(this);
             top.setBackgroundColor(0xFF000000);
             top.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -2093,17 +2015,21 @@ public class MainActivity extends Activity {
             col.addView(top, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            varea = new android.widget.FrameLayout(this);
-            varea.setBackgroundColor(Color.BLACK);
-            vv = new android.widget.VideoView(this);
-            vv.setBackgroundColor(Color.BLACK);
-            int sw0 = getResources().getDisplayMetrics().widthPixels;
-            varea.addView(vv, new android.widget.FrameLayout.LayoutParams(
-                    sw0, (int) (sw0 * 9 / 16.0), Gravity.CENTER));
-            vv.setVisibility(View.GONE);
-            vv.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+            /* مساحة الفيديو: الحاوية بتتظبط على نسبة الفيديو، والسطح جواها MATCH_PARENT */
+            vwrap = new android.widget.FrameLayout(this);
+            vwrap.setBackgroundColor(Color.BLACK);
+            vcontainer = new android.widget.FrameLayout(this);
+            vcontainer.setBackgroundColor(Color.BLACK);
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            vwrap.addView(vcontainer, new android.widget.FrameLayout.LayoutParams(
+                    sw, (int) (sw * 9 / 16.0), Gravity.CENTER));
+            surface = new android.view.SurfaceView(this);
+            vcontainer.addView(surface, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            surface.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
                 @Override public void surfaceCreated(android.view.SurfaceHolder h) {
                     vlog("surface", "created " + h.getSurfaceFrame().width() + "x" + h.getSurfaceFrame().height());
+                    try { Playback.attachSurface(surface); } catch (Throwable ignored) { }
                 }
                 @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) {
                     vlog("surface", "changed " + w + "x" + hh);
@@ -2112,23 +2038,17 @@ public class MainActivity extends Activity {
                     vlog("surface", "destroyed");
                 }
             });
-            vsurf = new android.view.SurfaceView(this);
-            vsurf.setVisibility(View.VISIBLE);
-            varea.addView(vsurf, new android.widget.FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-            final View.OnClickListener tap = new View.OnClickListener() {
+            vwrap.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     vLastTouch = System.currentTimeMillis();
                     if (vpanel == null) return;
                     vpanel.setVisibility(vpanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
                 }
-            };
-            varea.setOnClickListener(tap);
-            vv.setOnClickListener(tap);
-            vsurf.setOnClickListener(tap);
-            col.addView(varea, new LinearLayout.LayoutParams(
+            });
+            col.addView(vwrap, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+            /* لوحة التحكم */
             vpanel = new LinearLayout(this);
             vpanel.setOrientation(LinearLayout.VERTICAL);
             vpanel.setBackgroundColor(0xCC000000);
@@ -2140,17 +2060,17 @@ public class MainActivity extends Activity {
             vpos = Components.text(this, "0:00", Theme.T12, Color.WHITE, Theme.W_REGULAR);
             vdurLabel = Components.text(this, "0:00", Theme.T12, Color.WHITE, Theme.W_REGULAR);
             seekRow.addView(vpos);
-            vseek = new android.widget.SeekBar(this);
+            vbar = new android.widget.SeekBar(this);
             try {
-                vseek.setProgressTintList(ColorStateList.valueOf(0xFFFFFFFF));
-                vseek.setProgressBackgroundTintList(ColorStateList.valueOf(0x44FFFFFF));
-                vseek.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+                vbar.setProgressTintList(ColorStateList.valueOf(0xFFFFFFFF));
+                vbar.setProgressBackgroundTintList(ColorStateList.valueOf(0x44FFFFFF));
+                vbar.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
             } catch (Throwable ignored) { }
-            vseek.setMax(1000);
+            vbar.setMax(1000);
             LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             skp.leftMargin = dp(8);
             skp.rightMargin = dp(8);
-            seekRow.addView(vseek, skp);
+            seekRow.addView(vbar, skp);
             seekRow.addView(vdurLabel);
             vpanel.addView(seekRow, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2164,14 +2084,7 @@ public class MainActivity extends Activity {
             vtoggle = vbtn("إيقاف", new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     vLastTouch = System.currentTimeMillis();
-                    try {
-                        if (vEngine == 0 && vv != null) {
-                            if (vv.isPlaying()) { vv.pause(); vtoggle.setText("تشغيل"); }
-                            else { vv.start(); vtoggle.setText("إيقاف"); }
-                        } else if (vEngine == 1) {
-                            Playback.playPause(MainActivity.this);
-                        }
-                    } catch (Throwable ignored) { }
+                    Playback.playPause(MainActivity.this);
                 }
             });
             row.addView(vtoggle);
@@ -2181,11 +2094,18 @@ public class MainActivity extends Activity {
             row.addView(vbtn("+10", new View.OnClickListener() {
                 @Override public void onClick(View v) { vLastTouch = System.currentTimeMillis(); seekBy(10000); }
             }), chipLp());
-            row.addView(vbtn("ملء الشاشة", new View.OnClickListener() {
+            vspd = vbtn("السرعة · " + speedLabel(Playback.currentSpeed()), new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    vLastTouch = System.currentTimeMillis();
+                    speedDialog(false);
+                }
+            });
+            row.addView(vspd, chipLp());
+            row.addView(vbtn("نسبة أصلية", new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     vLastTouch = System.currentTimeMillis();
                     vFill = !vFill;
-                    fitVideo();
+                    fitVideo(vwLast, vhLast);
                 }
             }), chipLp());
             final Button vlock = vbtn("قفل الدوران", null);
@@ -2213,154 +2133,65 @@ public class MainActivity extends Activity {
             col.addView(vpanel, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            wrap.addView(col, new android.widget.FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            videoBox = col;
-
-            vseek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            vbar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean fromUser) {
-                    if (fromUser && vpos != null && vdurMs > 0) vpos.setText(vTime((long) (p / 1000.0 * vdurMs)));
+                    if (fromUser && vpos != null && vdur > 0) vpos.setText(vTime((long) (p / 1000.0 * vdur)));
                 }
                 @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {
-                    vdrag = true;
+                    dragging = true;
                     vLastTouch = System.currentTimeMillis();
                 }
                 @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
-                    vdrag = false;
+                    dragging = false;
                     vLastTouch = System.currentTimeMillis();
-                    long to = (long) (sb.getProgress() / 1000.0 * vdurMs);
                     try {
-                        if (vEngine == 0 && vv != null) vv.seekTo((int) to);
-                        else if (vEngine == 1) Playback.seek(MainActivity.this, to);
+                        Playback.seek(MainActivity.this, (long) (sb.getProgress() / 1000.0 * vdur));
                     } catch (Throwable ignored) { }
-                }
-            });
-
-            final long resumeAt = Mem.pos(this, Pl.trackId(item));
-            vv.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
-                @Override public void onPrepared(android.media.MediaPlayer m) {
-                    try {
-                        long d = m.getDuration();
-                        if (d > 0) vdurMs = d;
-                        int vw = m.getVideoWidth(), vh = m.getVideoHeight();
-                        vlog("VideoView", "prepared dur=" + d + " video=" + vw + "x" + vh);
-                        if (vw <= 0 || vh <= 0) {
-                            vlog("VideoView", "no video track — switching");
-                            saveEngine(2);
-                            startEngine(2);
-                            return;
-                        }
-                        if (vw > 0 && vh > 0 && varea != null && !vFill) {
-                            int aw = varea.getWidth();
-                            if (aw <= 0) aw = getResources().getDisplayMetrics().widthPixels;
-                            int ah = varea.getHeight();
-                            if (ah <= 0) ah = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
-                            int w2 = aw;
-                            int h2 = (int) ((long) aw * vh / vw);
-                            if (h2 > ah) {
-                                h2 = ah;
-                                w2 = (int) ((long) ah * vw / vh);
-                            }
-                            android.widget.FrameLayout.LayoutParams p =
-                                    (android.widget.FrameLayout.LayoutParams) vv.getLayoutParams();
-                            p.width = Math.max(1, w2);
-                            p.height = Math.max(1, h2);
-                            p.gravity = Gravity.CENTER;
-                            vv.setLayoutParams(p);
-                            vv.requestLayout();
-                        }
-                        if (resumeAt > 3000 && prefs().getBoolean("resume_pos", true)) m.seekTo((int) resumeAt);
-                        m.start();
-                        if (vtoggle != null) vtoggle.setText("إيقاف");
-                        vlog("VideoView", "ok dur=" + d + " " + vw + "x" + vh);
-                        saveEngine(0);
-                        uiH.removeCallbacks(VTICK);
-                        uiH.post(VTICK);
-                    } catch (Throwable ignored) { }
-                }
-            });
-            vv.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
-                @Override public void onCompletion(android.media.MediaPlayer m) {
-                    if (vtoggle != null) vtoggle.setText("تشغيل");
-                }
-            });
-            vv.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
-                @Override public boolean onError(android.media.MediaPlayer m, int what, int extra) {
-                    vlog("VideoView", "error what=" + what + " extra=" + extra);
-                    saveEngine(2);
-                    startEngine(2);
-                    return true;
                 }
             });
 
             vpl = new Playback.Listener() {
                 @Override public void onTrack(int i, Lib.Item it2) { }
                 @Override public void onState(boolean playing, long pos, long dur) {
-                    if (vEngine == 1 && dur > 0) vdurMs = dur;
+                    if (dur > 0) vdur = dur;
+                }
+                @Override public void onVideoSize(int w, int h) {
+                    vwLast = w;
+                    vhLast = h;
+                    vlog("size", w + "x" + h);
+                    fitVideo(w, h);
+                    try {
+                        if (vwrap != null) {
+                            vwrap.post(new Runnable() {
+                                @Override public void run() { fitVideo(vwLast, vhLast); }
+                            });
+                        }
+                    } catch (Throwable ignored) { }
                 }
                 @Override public void onError(String message) {
                     vlog("ExoPlayer", "error " + message);
-                    saveEngine(1);
-                    startEngine(1);
-                }
-                @Override public void onVideoSize(int w, int h) {
-                    try {
-                        if (w <= 0 || h <= 0 || vsurf == null || varea == null) return;
-                        vlog("ExoPlayer", "video size " + w + "x" + h);
-                        int aw = varea.getWidth();
-                        if (aw <= 0) aw = getResources().getDisplayMetrics().widthPixels;
-                        int ah = varea.getHeight();
-                        if (ah <= 0) ah = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
-                        int w2 = aw;
-                        int h2 = (int) ((long) aw * h / w);
-                        if (h2 > ah) {
-                            h2 = ah;
-                            w2 = (int) ((long) ah * w / h);
-                        }
-                        android.view.ViewGroup.LayoutParams lp = vsurf.getLayoutParams();
-                        if (lp instanceof android.widget.FrameLayout.LayoutParams) {
-                            android.widget.FrameLayout.LayoutParams p = (android.widget.FrameLayout.LayoutParams) lp;
-                            p.width = Math.max(1, w2);
-                            p.height = Math.max(1, h2);
-                            p.gravity = Gravity.CENTER;
-                            vsurf.setLayoutParams(p);
-                            vsurf.requestLayout();
-                        }
-                    } catch (Throwable ignored) { }
+                    toast("مش قادر أشغّل الفيديو — بفتحه بمشغل النظام");
+                    openExternal(item);
+                    showBroken();
                 }
             };
             Playback.addListener(vpl);
 
-            int e = savedEngine();
-            if (e == 2) {
-                vlog("system", "saved engine");
-                startEngine(2);
-            } else {
-                startEngine(e);
-            }
+            wrap.addView(col, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            videoBox = col;
+
+            Playback.setQueue(this, q, at);
+            Playback.attachSurface(surface);
+            vLastTouch = System.currentTimeMillis();
+            uiH.removeCallbacks(VTICK);
+            uiH.post(VTICK);
         } catch (Throwable th) {
             showFatal(th);
         }
     }
 
-    /** يفتح الملف في مشغل النظام. */
-    private void openExternal(Lib.Item it) {
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(it.uri, it.mime == null || it.mime.isEmpty() ? "video/*" : it.mime);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(i);
-        } catch (Throwable t) {
-            try {
-                Intent i2 = new Intent(Intent.ACTION_VIEW);
-                i2.setDataAndType(it.uri, "video/*");
-                i2.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(i2, "افتح بمشغل النظام"));
-            } catch (Throwable t2) {
-                toast("مفيش مشغل تاني على الجهاز");
-            }
-        }
-    }
+    private int vwLast = 0, vhLast = 0;
 
     private void hideVideo() {
         try {
@@ -2373,29 +2204,25 @@ public class MainActivity extends Activity {
                 setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             } catch (Throwable ignored) { }
             rotLocked = false;
-            if (vv != null) {
-                try {
-                    if (vdurMs > 0 && vIndex >= 0 && vIndex < vQueue.size()) {
-                        Mem.savePos(this, Pl.trackId(vQueue.get(vIndex)), vv.getCurrentPosition());
-                    }
-                } catch (Throwable ignored) { }
-                try { vv.stopPlayback(); } catch (Throwable ignored) { }
-                vv = null;
-            }
-            if (vEngine == 1) {
-                try { Playback.detachSurface(); } catch (Throwable ignored) { }
-                try { Playback.pauseIfAny(); } catch (Throwable ignored) { }
-            }
+            try {
+                if (vdur > 0 && vIndex >= 0 && vIndex < vQueue.size()) {
+                    Mem.savePos(this, Pl.trackId(vQueue.get(vIndex)), Playback.position());
+                }
+            } catch (Throwable ignored) { }
+            try { Playback.detachSurface(); } catch (Throwable ignored) { }
+            try { Playback.pauseIfAny(); } catch (Throwable ignored) { }
             if (videoBox != null && wrap != null) wrap.removeView(videoBox);
         } catch (Throwable ignored) { }
         videoBox = null;
-        varea = null;
-        vsurf = null;
+        vwrap = null;
+        vcontainer = null;
         vpanel = null;
-        vseek = null;
+        surface = null;
+        vbar = null;
         vpos = null;
         vdurLabel = null;
         vtoggle = null;
+        vspd = null;
         vItem = null;
     }
 
