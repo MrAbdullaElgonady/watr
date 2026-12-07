@@ -124,8 +124,30 @@ function isNewer(candidate, current) {
   return false;
 }
 
+const UPDATE_SITE = 'https://elgonady.com/downloads/watr-version.json';
+
+/** المصدر الأساسي: ملف صغير على موقع وتر. */
+async function checkSiteUpdate() {
+  try {
+    const res = await net.fetch(UPDATE_SITE, { headers: { 'User-Agent': 'Watr', 'Cache-Control': 'no-cache' } });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const version = String(j.version || '').replace(/^v/, '').trim();
+    if (!version) return null;
+    const tag = 'v' + version;
+    if (!isNewer(tag, app.getVersion())) return null;
+    const url = String(j.windows || '').trim();
+    if (!url) return null;
+    return { tag: tag, url: url, size: Number(j.size || 0), notes: String(j.notes || '').slice(0, 400) };
+  } catch (e) {
+    return null;
+  }
+}
+
 async function checkUpdate() {
   try {
+    const site = await checkSiteUpdate();
+    if (site) { updateInfo = site; sendUpdate({ type: 'upd', tag: site.tag, notes: site.notes, size: site.size }); return; }
     const res = await net.fetch('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest', {
       headers: { 'User-Agent': 'Watr', 'Accept': 'application/vnd.github+json' }
     });
