@@ -74,6 +74,8 @@ public class MainActivity extends Activity {
     private View videoBox;
     private android.view.SurfaceView surface;
     private android.widget.SeekBar vbar;
+    private android.widget.TextView vpos, vdurLabel;
+    private Playback.Listener vListener;
     private Button vtoggle;
     private boolean dragging;
     private boolean rotLocked = false;
@@ -1784,6 +1786,11 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    private String vTime(long ms) {
+        if (ms <= 0) return num("0:00");
+        return fmtDur(ms);
+    }
+
     private String fmtDur(long ms) {
         if (ms <= 0) return "—";
         long s = ms / 1000;
@@ -1836,29 +1843,64 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
             ep.setMargins(dp(20), 0, dp(20), 0);
             box.addView(err, ep);
-            LinearLayout top = new LinearLayout(this);
-            top.setPadding(dp(20), dp(20), dp(20), dp(20));
+            android.widget.FrameLayout top = new android.widget.FrameLayout(this);
+            top.setPadding(dp(12), dp(10), dp(12), dp(10));
+            top.setBackgroundColor(0x99000000);
+            LinearLayout tcol = new LinearLayout(this);
+            tcol.setOrientation(LinearLayout.VERTICAL);
+            tcol.setGravity(Gravity.CENTER);
             TextView t = Components.text(this, q.get(at).title, Theme.T16, Color.WHITE, Theme.W_SEMIBOLD);
-            top.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            Button close = new Button(this);
-            darkChip(close, "إغلاق");
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            tcol.addView(t, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView tsub = Components.text(this, "فيديو", Theme.T12, 0xCCFFFFFF, Theme.W_REGULAR);
+            tsub.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tsp.topMargin = dp(2);
+            tcol.addView(tsub, tsp);
+            android.widget.FrameLayout.LayoutParams tcp = new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+            tcp.leftMargin = dp(52);
+            tcp.rightMargin = dp(52);
+            top.addView(tcol, tcp);
+            ImageView close = Icons.button(this, Icons.BACK, 0xFFFFFFFF);
+            close.setBackground(Shapes.ripple(this, 0x22FFFFFF, Theme.ICON_BTN / 2f));
             close.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { hideVideo(); }
             });
-            top.addView(close);
+            android.widget.FrameLayout.LayoutParams clp = new android.widget.FrameLayout.LayoutParams(
+                    dp(40), dp(40), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+            top.addView(close, clp);
             box.addView(top, new android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
             LinearLayout bottom = new LinearLayout(this);
             bottom.setOrientation(LinearLayout.VERTICAL);
             bottom.setBackgroundColor(0xCC000000);
-            bottom.setPadding(dp(20), dp(12), dp(20), dp(20));
+            bottom.setPadding(dp(20), dp(10), dp(20), dp(18));
+            LinearLayout seekRow = new LinearLayout(this);
+            seekRow.setOrientation(LinearLayout.HORIZONTAL);
+            seekRow.setGravity(Gravity.CENTER_VERTICAL);
+            vpos = Components.text(this, "0:00", Theme.T12, Color.WHITE, Theme.W_REGULAR);
+            vdurLabel = Components.text(this, "0:00", Theme.T12, Color.WHITE, Theme.W_REGULAR);
+            seekRow.addView(vpos);
             vbar = new android.widget.SeekBar(this);
             try {
                 vbar.setProgressTintList(ColorStateList.valueOf(0xFFFFFFFF));
                 vbar.setProgressBackgroundTintList(ColorStateList.valueOf(0x44FFFFFF));
                 vbar.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
             } catch (Throwable ignored) { }
-            bottom.addView(vbar);
+            LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            vbp.leftMargin = dp(10);
+            vbp.rightMargin = dp(10);
+            seekRow.addView(vbar, vbp);
+            seekRow.addView(vdurLabel);
+            LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            srp.bottomMargin = dp(8);
+            bottom.addView(seekRow, srp);
             LinearLayout vrow = new LinearLayout(this);
             vrow.setOrientation(LinearLayout.HORIZONTAL);
             vrow.setGravity(Gravity.CENTER);
@@ -1925,12 +1967,14 @@ public class MainActivity extends Activity {
             });
             bottom.addView(external);
 
-            Playback.setListener(new Playback.Listener() {
+            Playback.setUiListener(new Playback.Listener() {
                 @Override public void onTrack(int i, Lib.Item item) { }
                 @Override public void onState(boolean playing, long pos, long dur) {
                     vdur = dur;
                     if (vtoggle != null) vtoggle.setText(playing ? "إيقاف" : "تشغيل");
                     if (!dragging && dur > 0 && vbar != null) vbar.setProgress((int) (pos * 1000 / dur));
+                    if (vpos != null) vpos.setText(vTime(pos));
+                    if (vdurLabel != null) vdurLabel.setText(vTime(dur));
                 }
                 @Override public void onVideoSize(int w, int h) {
                     try {
@@ -1988,9 +2032,11 @@ public class MainActivity extends Activity {
                 setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             } catch (Throwable ignored) { }
             rotLocked = false;
-            Playback.detachSurface();
-            Playback.stop(this);
-            if (videoBox != null && wrap != null) wrap.removeView(videoBox);
+            if (videoBox != null) {
+                Playback.detachSurface();
+                Playback.stop(this);
+                if (wrap != null) wrap.removeView(videoBox);
+            }
         } catch (Throwable ignored) { }
         videoBox = null;
     }
@@ -2324,10 +2370,13 @@ public class MainActivity extends Activity {
             if (it.video) {
                 showVideo(q, i);
             } else {
+                hideVideo();
+                Playback.setQueue(this, q, i);
                 Intent s = new Intent(this, MediaService.class);
                 s.setAction(MediaService.ACTION_PLAY_LIST);
                 MediaService.setPending(q, i);
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
+                openPlayer();
                 final long at = Mem.pos(this, Pl.trackId(it));
                 if (at > 3000 && prefs().getBoolean("resume_pos", true)) {
                     uiH.postDelayed(new Runnable() {
