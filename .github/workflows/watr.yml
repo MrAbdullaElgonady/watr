@@ -1,4 +1,4 @@
-name: Build Watr (Android + Windows)
+name: Build Watr (Android + Windows + iOS)
 
 on:
   push:
@@ -13,31 +13,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  unpack:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Unpack the source bundle if the tree is not there yet
-        run: |
-          if [ ! -d ui ]; then
-            curl -sSL -o /tmp/src.zip "https://github.com/MrAbdullaElgonady/watr/releases/download/v1.0.0/watr-source2.zip"
-            unzip -q -o /tmp/src.zip -d . -x '.github/workflows/*'
-            rm -rf node_modules android/build android/out android/app/src/main/assets/ui
-            git config user.name "watr-bot"
-            git config user.email "watr-bot@users.noreply.github.com"
-            git add -A
-            git commit -m "فكّ حزمة المصدر [skip ci]" || true
-            git push || true
-          fi
   android:
-    needs: unpack
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - name: Fetch the Arabic font (Noto Kufi Arabic)
+        run: |
+          mkdir -p android/app/src/main/assets/fonts
+          cd android/app/src/main/assets/fonts
+          curl -sSL -o NotoKufiArabic.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/notokufiarabic/NotoKufiArabic%5Bwght%5D.ttf"
+          echo "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e  NotoKufiArabic.ttf" | sha256sum -c -
+      - name: Generate the launcher icons
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PYEOF'
+          from PIL import Image, ImageDraw, ImageFont
+          import os
+          FONT = 'android/app/src/main/assets/fonts/NotoKufiArabic.ttf'
+          SIZES = {'mdpi':108,'hdpi':162,'xhdpi':216,'xxhdpi':324,'xxxhdpi':432}
+
+          def gradient(size, c1=(92,127,69), c2=(47,74,36)):
+              im = Image.new('RGB', (size, size)); d = ImageDraw.Draw(im)
+              for y in range(size):
+                  t = y/(size-1)
+                  d.line([(0,y),(size,y)], fill=tuple(int(c1[i]+(c2[i]-c1[i])*t) for i in range(3)))
+              return im
+
+          def pattern(size, alpha=18):
+              ov = Image.new('RGBA', (size,size), (0,0,0,0)); d = ImageDraw.Draw(ov)
+              step = size/6.0
+              for i in range(-1,7):
+                  for j in range(-1,7):
+                      cx, cy, r = i*step, j*step, step*0.5
+                      d.arc([cx-r,cy-r,cx+r,cy+r], 0, 360, fill=(255,255,255,alpha), width=max(1,size//160))
+              return ov
+
+          def fg(size):
+              im = Image.new('RGBA', (size,size), (0,0,0,0))
+              im.alpha_composite(pattern(size))
+              d = ImageDraw.Draw(im)
+              f = ImageFont.truetype(FONT, int(size*0.44))
+              bb = d.textbbox((0,0), 'و', font=f)
+              w, h = bb[2]-bb[0], bb[3]-bb[1]
+              d.text(((size-w)/2-bb[0], (size-h)/2-bb[1]), 'و', font=f, fill=(232,217,168,255))
+              return im
+
+          def mask(size, ratio=0.235):
+              m = Image.new('L', (size,size), 0); d = ImageDraw.Draw(m)
+              d.rounded_rectangle([0,0,size-1,size-1], radius=int(size*ratio), fill=255)
+              return m
+
+          for name, size in SIZES.items():
+              d = 'android/app/src/main/res/mipmap-' + name
+              os.makedirs(d, exist_ok=True)
+              f = fg(size)
+              f.save(d + '/ic_launcher_fg.png')
+              full = gradient(size).convert('RGBA'); full.alpha_composite(f)
+              legacy = full.copy(); legacy.putalpha(mask(size))
+              legacy.save(d + '/ic_launcher.png')
+          print('icons generated')
+          PYEOF
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - name: Install Android build-tools
@@ -57,12 +94,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
-          VERSION_CODE=$((1000 + ${{ github.run_number }})) VERSION_NAME=1.0.${{ github.run_number }} ./build.sh
+          VERSION_CODE=1028 VERSION_NAME=1.0.28 ./build.sh
       - uses: actions/upload-artifact@v4
         with: { name: watr-apk, path: android/out/Watr.apk, retention-days: 3 }
 
   windows:
-    needs: unpack
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,12 +114,43 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Build the installer
         working-directory: desktop
+        env:
+          VERSION_NAME: "1.0.28"
         run: npm run dist
       - uses: actions/upload-artifact@v4
         with: { name: watr-windows, path: 'desktop/dist/*.exe', retention-days: 3 }
 
+  ios:
+    continue-on-error: true
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build the app (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild -project Watr.xcodeproj -scheme Watr -sdk iphoneos -configuration Release \
+            -derivedDataPath build \
+            MARKETING_VERSION=1.0.28 CURRENT_PROJECT_VERSION=1028 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package the .ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Watr.app out/Payload/Watr.app
+          cd out && zip -qry Watr.ipa Payload
+          ls -l Watr.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: watr-ios, path: out/Watr.ipa, retention-days: 7 }
+
   release:
-    needs: [android, windows]
+    needs: [android, windows, ios]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -93,17 +160,20 @@ jobs:
           mkdir -p out
           find dist -name '*.apk' -exec cp {} out/Watr.apk \;
           find dist -name '*.exe' -exec cp {} out/ \;
+          find dist -name '*.ipa' -exec cp {} out/Watr.ipa \;
           ls -l out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: وتر 1.0.${{ github.run_number }}
+          tag_name: v1.0.28
+          name: وتر 1.0.28
           body: |
-            نسخة جديدة من وتر: أندرويد + ويندوز.
+            نسخة جديدة من وتر: أندرويد + ويندوز + آيفون.
 
             - أندرويد: Watr.apk (نفس الحزمة com.elgonady.watr، تُثبّت فوق القديمة)
             - ويندوز: Watr-Setup (مثبّت) و Watr-Portable (من غير تثبيت)
+            - آيفون: Watr.ipa نسخة غير موقّعة، تتركب بـ Sideloadly أو AltStore بحساب Apple مجاني
           files: |
             out/Watr.apk
             out/*.exe
+            out/*.ipa
           fail_on_unmatched_files: false
