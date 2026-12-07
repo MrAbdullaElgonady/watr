@@ -97,6 +97,10 @@ final class Playback {
         if (l != null) LISTENERS.add(l);
     }
 
+    static List<Lib.Item> queueSnapshot() { return new ArrayList<>(queue); }
+
+    static int currentIndex() { return index; }
+
     static Lib.Item current() {
         return (index >= 0 && index < queue.size()) ? queue.get(index) : null;
     }
