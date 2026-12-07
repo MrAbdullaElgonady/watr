@@ -201,13 +201,15 @@ public class MainActivity extends Activity {
     public class Bridge {
 
         /** قراءة المكتبة في الخلفية عشان واجهة الويب ما تتجمّدش. */
-        @JavascriptInterface public void scanAsync() {
+        @JavascriptInterface public void scanAsync() { scanAsync(false); }
+
+        @JavascriptInterface public void scanAsync(final boolean deep) {
             new Thread(new Runnable() {
                 @Override public void run() {
                     String list = "[]";
                     String err = null;
                     try {
-                        list = Library.scan(MainActivity.this).toString();
+                        list = Library.scan(MainActivity.this, deep).toString();
                     } catch (Throwable t) {
                         err = String.valueOf(t);
                         Log.w("scanAsync: " + t);
@@ -303,6 +305,11 @@ public class MainActivity extends Activity {
                 o.put("sdk", Build.VERSION.SDK_INT);
                 return o.toString();
             } catch (Throwable t) { return "{\"version\":\"1.0\",\"pkg\":\"com.elgonady.watr\"}"; }
+        }
+
+        @JavascriptInterface public String diag() {
+            try { return Diag.collect(MainActivity.this); }
+            catch (Throwable t) { Log.w("diag: " + t); return "{\"fatal\":\"" + t + "\"}"; }
         }
 
         @JavascriptInterface public String permState() {
