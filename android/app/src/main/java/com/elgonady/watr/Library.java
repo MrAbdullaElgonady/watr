@@ -48,7 +48,10 @@ public final class Library {
     }
 
     /** كل الملفات من MediaStore (صوت + فيديو). */
-    static JSONArray scan(Context ctx) {
+    static JSONArray scan(Context ctx) { return scan(ctx, true); }
+
+    /** deep=false: MediaStore بس (فتح سريع). deep=true: + المشي على المجلدات. */
+    static JSONArray scan(Context ctx, boolean deep) {
         JSONArray out = new JSONArray();
         Set<String> seen = new HashSet<>();
         try {
@@ -58,7 +61,7 @@ public final class Library {
             collect(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, false, out, seen);
         } catch (Throwable t) { Log.w("scan video: " + t); }
         try {
-            boolean canWalk = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
+            boolean canWalk = deep && (Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager());
             if (canWalk) scanTree(new File(Environment.getExternalStorageDirectory(), ""), out, seen, 0);
         } catch (Throwable t) { Log.w("scan tree: " + t); }
         return out;
