@@ -28,6 +28,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ScrollView;
 import android.widget.BaseAdapter;
 import android.widget.ScrollView;
 import android.widget.Button;
@@ -74,6 +77,19 @@ public class MainActivity extends Activity {
     private TextView resumeMeta;
     private final android.os.Handler uiH = new android.os.Handler(android.os.Looper.getMainLooper());
     private int screen = 0; // 0 = الرئيسية، 1 = قوائم التشغيل، 2 = قائمة واحدة
+    private LinearLayout root, body, navBar;
+    private TextView hdTitle, hdSub;
+    private final java.util.List<Object[]> navItems = new ArrayList<>();
+    private int tab = 0;
+    private int mediaFilter = 0;      // 0 الكل، 1 صوت، 2 فيديو
+    private int sortMode = 1;         // 0 الاسم، 1 التاريخ، 2 الحجم، 3 المدة
+    private String folderFilter = null;
+    private boolean favOnly = false;
+    private ListView libList;
+    private EditText libSearch;
+    private TextView libEmpty;
+    private ListView plList;
+    private LinearLayout setBox;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -147,158 +163,752 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
+        Ui.dark = "dark".equals(prefs().getString("theme", "light"))
+                || ("system".equals(prefs().getString("theme", "light")) && isSystemDark());
+
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(CREAM);
+        root.setBackgroundColor(Ui.bg());
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setBackgroundColor(GREEN);
-        header.setPadding(dp(18), dp(18), dp(18), dp(14));
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Ui.green());
+        header.setPadding(dp(16), dp(14), dp(16), dp(12));
 
-        TextView title = new TextView(this);
-        title.setText("وتر");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(26);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title);
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setGravity(Gravity.END);
+        hdTitle = Ui.label(this, "وتر", 24, Color.WHITE, true);
+        hdTitle.setGravity(Gravity.END);
+        hdSub = Ui.label(this, "مشغل الصوت والفيديو", 12, Ui.gold(), false);
+        hdSub.setGravity(Gravity.END);
+        titles.addView(hdTitle);
+        titles.addView(hdSub);
+        header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        sub = new TextView(this);
-        sub.setText("مشغل الصوت والفيديو");
-        sub.setTextColor(GOLD);
-        sub.setTextSize(13);
-        header.addView(sub);
-
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nlp.topMargin = dp(8);
-
-        Button plBtn = new Button(this);
-        plBtn.setText("قوائم التشغيل");
-        plBtn.setAllCaps(false);
-        plBtn.setTextColor(Color.WHITE);
-        plBtn.setBackgroundColor(GREEN2);
-        plBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showPlaylists(); }
-        });
-        nav.addView(plBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
-        Button favBtn = new Button(this);
-        favBtn.setText("المفضلة");
-        favBtn.setAllCaps(false);
-        favBtn.setTextSize(12);
-        favBtn.setTextColor(Color.WHITE);
-        favBtn.setBackgroundColor(GREEN2);
-        favBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showFavorites(); }
-        });
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        flp.leftMargin = dp(6);
-        nav.addView(favBtn, flp);
-
-        Button qBtn = new Button(this);
-        qBtn.setText("قائمة الانتظار");
-        qBtn.setAllCaps(false);
-        qBtn.setTextColor(Color.WHITE);
-        qBtn.setBackgroundColor(GREEN2);
-        qBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showQueue(); }
-        });
-        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        qlp.leftMargin = dp(8);
-        nav.addView(qBtn, qlp);
-        header.addView(nav, nlp);
+        header.addView(iconBtn(Ui.Ico.SEARCH, new View.OnClickListener() {
+            @Override public void onClick(View v) { setTab(1); if (libSearch != null) libSearch.requestFocus(); }
+        }));
+        header.addView(iconBtn(Ui.Ico.DOTS, new View.OnClickListener() {
+            @Override public void onClick(View v) { headerMenu(); }
+        }));
         root.addView(header);
 
-        banner = new LinearLayout(this);
-        banner.setOrientation(LinearLayout.VERTICAL);
-        banner.setVisibility(View.GONE);
-        banner.setBackgroundColor(0xFFD6E5BC);
-        banner.setPadding(dp(16), dp(12), dp(16), dp(12));
-        root.addView(banner);
+        body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setBackgroundColor(Ui.bg());
+        root.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        resumeCard = new LinearLayout(this);
-        resumeCard.setOrientation(LinearLayout.VERTICAL);
-        resumeCard.setBackgroundColor(Color.WHITE);
-        resumeCard.setPadding(dp(16), dp(12), dp(16), dp(12));
-        resumeCard.setVisibility(View.GONE);
-        LinearLayout.LayoutParams rcp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rcp.setMargins(dp(14), dp(10), dp(14), 0);
-        root.addView(resumeCard, rcp);
-        resumeCard.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { resumeLast(); }
-        });
-
-        resumeTitle = new TextView(this);
-        resumeTitle.setTextSize(15);
-        resumeTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        resumeTitle.setTextColor(0xFF1E2A1B);
-        resumeCard.addView(resumeTitle);
-
-        resumeMeta = new TextView(this);
-        resumeMeta.setTextSize(12);
-        resumeMeta.setTextColor(GREEN2);
-        resumeCard.addView(resumeMeta);
-
-        search = new EditText(this);
-        search.setHint("دوّر على ملف أو مجلد");
-        search.setSingleLine(true);
-        search.setTextSize(15);
-        search.setBackgroundColor(Color.WHITE);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        sp.setMargins(dp(14), dp(12), dp(14), dp(8));
-        root.addView(search, sp);
-        search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { filter(s.toString()); }
-            @Override public void afterTextChanged(Editable s) { }
-        });
-
-        list = new ListView(this);
-        list.setDividerHeight(0);
-        list.setBackgroundColor(CREAM);
-        adapter = new Adapter();
-        list.setAdapter(adapter);
-        root.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        empty = new TextView(this);
-        empty.setText("مكتبتك فاضية — لو عندك ملفات ومش ظاهرة، اضغط هنا واسمح بالوصول");
-        empty.setTextSize(15);
-        empty.setGravity(Gravity.CENTER);
-        empty.setPadding(dp(24), dp(24), dp(24), dp(24));
-        empty.setVisibility(View.GONE);
-        empty.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { askPermissions(); }
-        });
-        root.addView(empty);
-
-        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { open(shown.get(pos)); }
-        });
-        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
-                itemMenu(shown.get(pos));
-                return true;
-            }
-        });
-
-        TextView ver = new TextView(this);
-        ver.setText("وتر · الإصدار " + versionName());
-        ver.setTextSize(11);
-        ver.setTextColor(GREEN2);
-        ver.setGravity(Gravity.CENTER);
-        ver.setPadding(0, dp(6), 0, dp(10));
-        root.addView(ver);
+        navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setBackgroundColor(Ui.navBg());
+        navBar.setPadding(dp(4), dp(6), dp(4), dp(8));
+        navBar.addView(navItem(Ui.Ico.HOME, "الرئيسية", 0));
+        navBar.addView(navItem(Ui.Ico.GRID, "المكتبة", 1));
+        navBar.addView(navItem(Ui.Ico.LIST, "قوائم التشغيل", 2));
+        navBar.addView(navItem(Ui.Ico.GEAR, "الإعدادات", 3));
+        root.addView(navBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         wrap = new android.widget.FrameLayout(this);
         wrap.addView(root, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(wrap);
         homeRoot = root;
+        setTab(0);
+    }
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("watr_native", MODE_PRIVATE);
+    }
+
+    private boolean isSystemDark() {
+        try {
+            int mode = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private View iconBtn(int kind, View.OnClickListener l) {
+        LinearLayout b = new LinearLayout(this);
+        b.setGravity(Gravity.CENTER);
+        Ui.Ico ico = new Ui.Ico(this, kind, Color.WHITE);
+        b.addView(ico, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        lp.leftMargin = dp(6);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    private View navItem(int kind, String label, final int idx) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setGravity(Gravity.CENTER);
+        Ui.Ico ico = new Ui.Ico(this, kind, idx == 0 ? Ui.green2() : Ui.sub());
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(22), dp(22));
+        b.addView(ico, ip);
+        TextView t = Ui.label(this, label, 11, idx == 0 ? Ui.green2() : Ui.sub(), idx == 0);
+        t.setGravity(Gravity.CENTER);
+        b.addView(t);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { setTab(idx); }
+        });
+        navItems.add(new Object[]{ico, t});
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void setTab(int t) {
+        try {
+            tab = t;
+            String[][] hd = {
+                    {"وتر", "مشغل الصوت والفيديو"},
+                    {"المكتبة", "كل اللي على جهازك"},
+                    {"قوائم التشغيل", "رتّب اللي بتحبه"},
+                    {"الإعدادات", "ظبّط وتر على مزاجك"}
+            };
+            if (hdTitle != null) hdTitle.setText(hd[t][0]);
+            if (hdSub != null) hdSub.setText(hd[t][1]);
+            for (int i = 0; i < navItems.size(); i++) {
+                Ui.Ico ico = (Ui.Ico) navItems.get(i)[0];
+                TextView lab = (TextView) navItems.get(i)[1];
+                boolean on = i == t;
+                ico.tint(on ? Ui.green2() : Ui.sub());
+                lab.setTextColor(on ? Ui.green2() : Ui.sub());
+                lab.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            }
+            body.removeAllViews();
+            View v;
+            if (t == 0) v = homeView();
+            else if (t == 1) v = libraryView();
+            else if (t == 2) v = playlistsTab();
+            else v = settingsTab();
+            body.addView(v, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } catch (Throwable ex) {
+            showFatal(ex);
+        }
+    }
+
+    /* ---------------- الرئيسية ---------------- */
+    private View homeView() {
+        ScrollView sc = new ScrollView(this);
+        sc.setBackgroundColor(Ui.bg());
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(6), 0, dp(16));
+        sc.addView(box);
+
+        banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.setMargins(dp(14), dp(6), dp(14), dp(6));
+        box.addView(banner, blp);
+
+        Lib.Item last = lastPlayed();
+        if (last != null) box.addView(resumeCard(last));
+
+        java.util.List<Lib.Item> recents = recentItems(3);
+        if (!recents.isEmpty()) {
+            box.addView(sectionHeader("آخر ما شغّلت", null, null));
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(dp(14), 0, dp(14), dp(4));
+            for (Lib.Item it : recents) row.addView(coverCard(it));
+            hs.addView(row);
+            box.addView(hs);
+        }
+
+        java.util.List<String[]> folders = folderList();
+        if (!folders.isEmpty()) {
+            box.addView(sectionHeader("المجلدات", "كل المكتبة", new Runnable() {
+                @Override public void run() { folderFilter = null; setTab(1); }
+            }));
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(dp(14), 0, dp(14), dp(4));
+            int n = Math.min(8, folders.size());
+            for (int i = 0; i < n; i++) row.addView(folderChip(folders.get(i)[0], folders.get(i)[1]));
+            hs.addView(row);
+            box.addView(hs);
+        }
+
+        box.addView(sectionHeader("أضيف حديثاً", "الكل", new Runnable() {
+            @Override public void run() { setTab(1); }
+        }));
+        int shown = 0;
+        for (Lib.Item it : all) {
+            if (shown >= 8) break;
+            box.addView(recentRow(it));
+            shown++;
+        }
+        if (all.isEmpty()) {
+            TextView t = Ui.label(this, "مكتبتك فاضية — لو عندك ملفات ومش ظاهرة، اضغط هنا واسمح بالوصول", 15, Ui.sub(), false);
+            t.setPadding(dp(20), dp(24), dp(20), dp(24));
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { askPermissions(); }
+            });
+            box.addView(t);
+        }
+        return sc;
+    }
+
+    private View resumeCard(final Lib.Item it) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Ui.round(this, Ui.green2(), 22));
+        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(14), dp(10), dp(14), dp(10));
+        card.setLayoutParams(lp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setGravity(Gravity.END);
+        TextView k = Ui.label(this, "كمّل من حيث وقفت", 12, Ui.gold(), false);
+        k.setGravity(Gravity.END);
+        TextView t = Ui.label(this, it.title, 20, Color.WHITE, true);
+        t.setGravity(Gravity.END);
+        long pos = Mem.pos(this, Pl.trackId(it));
+        String where = pos > 3000 ? fmtDur(pos) + " من " + fmtDur(it.dur) : "من الأول";
+        TextView m = Ui.label(this, (it.artist == null || it.artist.isEmpty() ? it.folder : it.artist) + " • " + where, 12, 0xFFD9E4CC, false);
+        m.setGravity(Gravity.END);
+        texts.addView(k);
+        texts.addView(t);
+        texts.addView(m);
+
+        android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax(1000);
+        bar.setProgress(it.dur > 0 ? (int) Math.min(1000, pos * 1000 / it.dur) : 0);
+        bar.setPadding(0, dp(4), 0, 0);
+        bar.setEnabled(false);
+        texts.addView(bar);
+
+        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        FrameLayout art = new FrameLayout(this);
+        art.setBackground(Ui.coverBg(this));
+        TextView letter = Ui.label(this, Ui.letter(it.title), 26, Ui.gold(), true);
+        letter.setGravity(Gravity.CENTER);
+        art.addView(letter, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(84), dp(84));
+        alp.rightMargin = dp(12);
+        card.addView(art, alp);
+
+        LinearLayout play = new LinearLayout(this);
+        play.setGravity(Gravity.CENTER);
+        play.setBackground(Ui.round(this, Ui.gold(), 30));
+        play.addView(new Ui.Ico(this, Ui.Ico.PLAY, Ui.green()), new LinearLayout.LayoutParams(dp(22), dp(22)));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(64), dp(40));
+        plp.leftMargin = dp(6);
+        card.addView(play, plp);
+
+        View.OnClickListener go = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                List<Lib.Item> q = new ArrayList<>(all);
+                play(q, q.indexOf(it));
+            }
+        };
+        card.setOnClickListener(go);
+        play.setOnClickListener(go);
+        return card;
+    }
+
+    private View coverCard(final Lib.Item it) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(10);
+        col.setLayoutParams(lp);
+        col.addView(Ui.cover(this, it.title, 96));
+        TextView t = Ui.label(this, it.title, 13, Ui.text(), true);
+        t.setMaxWidth(dp(96));
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(t);
+        TextView a = Ui.label(this, it.artist == null || it.artist.isEmpty() ? it.folder : it.artist, 11, Ui.sub(), false);
+        a.setMaxWidth(dp(96));
+        a.setSingleLine(true);
+        a.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(a);
+        col.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                List<Lib.Item> q = new ArrayList<>(all);
+                play(q, q.indexOf(it));
+            }
+        });
+        return col;
+    }
+
+    private View folderChip(final String folder, String count) {
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setBackground(Ui.round(this, Ui.chip(), 16));
+        chip.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(10);
+        chip.setLayoutParams(lp);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.END);
+        TextView t = Ui.label(this, folder, 13, Ui.text(), true);
+        t.setGravity(Gravity.END);
+        TextView n = Ui.label(this, num(count) + " ملف", 11, Ui.sub(), false);
+        n.setGravity(Gravity.END);
+        col.addView(t);
+        col.addView(n);
+        chip.addView(col);
+        TextView ic = Ui.label(this, "🗀", 18, Ui.sub(), false);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.rightMargin = dp(8);
+        chip.addView(ic, ilp);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { folderFilter = folder; setTab(1); }
+        });
+        return chip;
+    }
+
+    private View recentRow(final Lib.Item it) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Ui.round(this, Ui.card(), 18));
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(14), dp(4), dp(14), dp(4));
+        row.setLayoutParams(lp);
+
+        TextView dur = Ui.label(this, fmtDur(it.dur), 12, Ui.sub(), false);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.leftMargin = dp(8);
+        row.addView(dur, dlp);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.END);
+        TextView t = Ui.label(this, it.title, 15, Ui.text(), true);
+        t.setGravity(Gravity.END);
+        String sub = (it.artist == null || it.artist.isEmpty() ? it.folder : it.artist);
+        long pos = Mem.pos(this, Pl.trackId(it));
+        if (pos > 3000) sub = sub + " • وتر • كمّل من " + fmtDur(pos);
+        TextView m = Ui.label(this, sub, 11, Ui.sub(), false);
+        m.setGravity(Gravity.END);
+        col.addView(t);
+        col.addView(m);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.addView(Ui.cover(this, it.title, 54));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                List<Lib.Item> q = new ArrayList<>(all);
+                play(q, q.indexOf(it));
+            }
+        });
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { itemMenu(it); return true; }
+        });
+        return row;
+    }
+
+    private View sectionHeader(String title, String link, final Runnable action) {
+        LinearLayout h = new LinearLayout(this);
+        h.setOrientation(LinearLayout.HORIZONTAL);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(dp(18), dp(16), dp(18), dp(6));
+        TextView t = Ui.label(this, title, 16, Ui.text(), true);
+        h.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (link != null) {
+            TextView l = Ui.label(this, link, 12, Ui.sub(), false);
+            l.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { if (action != null) action.run(); }
+            });
+            h.addView(l);
+        }
+        return h;
+    }
+
+    /* ---------------- المكتبة ---------------- */
+    private View libraryView() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Ui.bg());
+
+        libSearch = new EditText(this);
+        libSearch.setHint("دوّر على ملف أو مجلد");
+        libSearch.setSingleLine(true);
+        libSearch.setTextSize(14);
+        libSearch.setTextColor(Ui.text());
+        libSearch.setHintTextColor(Ui.sub());
+        libSearch.setBackground(Ui.round(this, Ui.card(), 14));
+        libSearch.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        sp.setMargins(dp(14), dp(10), dp(14), dp(6));
+        box.addView(libSearch, sp);
+        libSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { filter(s.toString()); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(dp(14), 0, dp(14), 4);
+        chips.addView(chipBtn("الكل", mediaFilter == 0 && !favOnly, new Runnable() {
+            @Override public void run() { mediaFilter = 0; favOnly = false; folderFilter = null; setTab(1); }
+        }));
+        chips.addView(chipBtn("صوت", mediaFilter == 1 && !favOnly, new Runnable() {
+            @Override public void run() { mediaFilter = 1; favOnly = false; setTab(1); }
+        }));
+        chips.addView(chipBtn("فيديو", mediaFilter == 2 && !favOnly, new Runnable() {
+            @Override public void run() { mediaFilter = 2; favOnly = false; setTab(1); }
+        }));
+        chips.addView(chipBtn("المفضلة", favOnly, new Runnable() {
+            @Override public void run() { favOnly = true; setTab(1); }
+        }));
+        chips.addView(chipBtn("فرز: " + sortName(), true, new Runnable() {
+            @Override public void run() { sortDialog(); }
+        }));
+        if (folderFilter != null) {
+            chips.addView(chipBtn("مجلد: " + folderFilter + " ✕", true, new Runnable() {
+                @Override public void run() { folderFilter = null; setTab(1); }
+            }));
+        }
+        hs.addView(chips);
+        box.addView(hs);
+
+        libList = new ListView(this);
+        libList.setDividerHeight(0);
+        libList.setBackgroundColor(Ui.bg());
+        adapter = new Adapter();
+        libList.setAdapter(adapter);
+        libList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { open(shown.get(pos)); }
+        });
+        libList.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
+                itemMenu(shown.get(pos));
+                return true;
+            }
+        });
+        box.addView(libList, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        libEmpty = Ui.label(this, "مفيش حاجة هنا", 14, Ui.sub(), false);
+        libEmpty.setGravity(Gravity.CENTER);
+        libEmpty.setVisibility(View.GONE);
+        box.addView(libEmpty);
+
+        filter(libSearch.getText().toString());
+        return box;
+    }
+
+    private View chipBtn(String text, boolean on, final Runnable action) {
+        TextView t = Ui.label(this, text, 12, on ? Color.WHITE : Ui.sub(), on);
+        t.setBackground(Ui.round(this, on ? Ui.green2() : Ui.chip(), 14));
+        t.setPadding(dp(14), dp(8), dp(14), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { action.run(); }
+        });
+        return t;
+    }
+
+    private String sortName() {
+        String[] names = {"الاسم", "التاريخ", "الحجم", "المدة"};
+        return names[Math.max(0, Math.min(3, sortMode))];
+    }
+
+    private void sortDialog() {
+        final String[] names = {"الاسم", "التاريخ (الأحدث)", "الحجم", "المدة"};
+        new AlertDialog.Builder(this)
+                .setTitle("الترتيب")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        sortMode = w;
+                        prefs().edit().putInt("sort", w).apply();
+                        setTab(1);
+                    }
+                })
+                .show();
+    }
+
+    /* ---------------- قوائم التشغيل (تاب) ---------------- */
+    private View playlistsTab() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Ui.bg());
+
+        Button create = new Button(this);
+        create.setText("+ قائمة جديدة");
+        create.setAllCaps(false);
+        create.setTextColor(Color.WHITE);
+        create.setBackground(Ui.round(this, Ui.green2(), 16));
+        create.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { newPlaylist(null); }
+        });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        cp.setMargins(dp(14), dp(10), dp(14), dp(8));
+        box.addView(create, cp);
+
+        final List<Pl.Row> rows = Pl.all(this);
+        if (rows.isEmpty()) {
+            TextView none = Ui.label(this, "مفيش قوائم تشغيل لسه. اعمل قائمة وضيف فيها أي مقطع.", 14, Ui.sub(), false);
+            none.setPadding(dp(20), dp(20), dp(20), dp(20));
+            box.addView(none);
+            return box;
+        }
+        ListView lv = new ListView(this);
+        lv.setDividerHeight(0);
+        lv.setBackgroundColor(Ui.bg());
+        final List<Pl.Row> data = rows;
+        lv.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return data.size(); }
+            @Override public Object getItem(int i) { return data.get(i); }
+            @Override public long getItemId(int i) { return i; }
+            @Override public View getView(int pos, View v, ViewGroup parent) {
+                LinearLayout row = new LinearLayout(this0());
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(Ui.round(this0(), Ui.card(), 18));
+                row.setPadding(dp(14), dp(12), dp(14), dp(12));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(dp(14), dp(4), dp(14), dp(4));
+                row.setLayoutParams(lp);
+                Pl.Row r = data.get(pos);
+                LinearLayout col = new LinearLayout(this0());
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setGravity(Gravity.END);
+                TextView t = Ui.label(this0(), r.name, 15, Ui.text(), true);
+                t.setGravity(Gravity.END);
+                TextView m = Ui.label(this0(), num(String.valueOf(r.ids.size())) + " مقطع", 11, Ui.sub(), false);
+                m.setGravity(Gravity.END);
+                col.addView(t);
+                col.addView(m);
+                row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView n = Ui.label(this0(), num(String.valueOf(r.ids.size())), 13, Ui.sub(), false);
+                row.addView(n);
+                return row;
+            }
+        });
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { showPlaylist(rows.get(pos)); }
+        });
+        lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
+                confirmDeletePlaylist(rows.get(pos));
+                return true;
+            }
+        });
+        box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return box;
+    }
+
+    private android.app.Activity this0() { return this; }
+
+    /* ---------------- الإعدادات ---------------- */
+    private View settingsTab() {
+        ScrollView sc = new ScrollView(this);
+        sc.setBackgroundColor(Ui.bg());
+        setBox = new LinearLayout(this);
+        setBox.setOrientation(LinearLayout.VERTICAL);
+        setBox.setPadding(0, dp(8), 0, dp(20));
+        sc.addView(setBox);
+
+        setBox.addView(settingRow("المظهر", themeName(), new Runnable() {
+            @Override public void run() { themeDialog(); }
+        }));
+        setBox.addView(settingRow("الأرقام", "arabic".equals(prefs().getString("digits", "western")) ? "٠١٢٣" : "0123", new Runnable() {
+            @Override public void run() { digitsDialog(); }
+        }));
+        setBox.addView(settingRow("السرعة الافتراضية", speedLabel(prefs().getFloat("defspeed", 1f)), new Runnable() {
+            @Override public void run() { defSpeedDialog(); }
+        }));
+        setBox.addView(settingRow("الفرز الافتراضي", sortName(), new Runnable() {
+            @Override public void run() { sortDialog(); }
+        }));
+        setBox.addView(settingRow("تحديث المكتبة", "يدوّر على ملفات جديدة", new Runnable() {
+            @Override public void run() { loadLibrary(); toast("بيدوّر على ملفات..."); }
+        }));
+        setBox.addView(settingRow("الأذونات", "الصوت والفيديو والإشعارات", new Runnable() {
+            @Override public void run() { askPermissions(); }
+        }));
+        setBox.addView(settingRow("الإصدار", versionName(), null));
+        return sc;
+    }
+
+    private View settingRow(String title, String value, final Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Ui.round(this, Ui.card(), 16));
+        row.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(14), dp(4), dp(14), dp(4));
+        row.setLayoutParams(lp);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.END);
+        TextView t = Ui.label(this, title, 15, Ui.text(), true);
+        t.setGravity(Gravity.END);
+        TextView v = Ui.label(this, value, 12, Ui.sub(), false);
+        v.setGravity(Gravity.END);
+        col.addView(t);
+        col.addView(v);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (action != null) {
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v2) { action.run(); }
+            });
+        }
+        return row;
+    }
+
+    private String themeName() {
+        String t = prefs().getString("theme", "light");
+        if ("dark".equals(t)) return "داكن";
+        if ("system".equals(t)) return "زي النظام";
+        return "فاتح";
+    }
+
+    private void themeDialog() {
+        final String[] names = {"فاتح", "داكن", "زي النظام"};
+        final String[] keys = {"light", "dark", "system"};
+        new AlertDialog.Builder(this)
+                .setTitle("المظهر")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        prefs().edit().putString("theme", keys[w]).apply();
+                        recreate();
+                    }
+                })
+                .show();
+    }
+
+    private void digitsDialog() {
+        final String[] names = {"هندية 012", "عربية ٠١٢"};
+        final String[] keys = {"western", "arabic"};
+        new AlertDialog.Builder(this)
+                .setTitle("الأرقام")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        prefs().edit().putString("digits", keys[w]).apply();
+                        setTab(3);
+                    }
+                })
+                .show();
+    }
+
+    private void defSpeedDialog() {
+        final float[] speeds = {0.75f, 1f, 1.25f, 1.5f, 2f};
+        final String[] labels = {"أبطأ ٠٫٧٥×", "عادي ١×", "أسرع ١٫٢٥×", "أسرع ١٫٥×", "ضعف ٢×"};
+        new AlertDialog.Builder(this)
+                .setTitle("السرعة الافتراضية")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        prefs().edit().putFloat("defspeed", speeds[w]).apply();
+                        Playback.speed(MainActivity.this, speeds[w]);
+                        setTab(3);
+                    }
+                })
+                .show();
+    }
+
+    private void headerMenu() {
+        final String[] opts = {"المفضلة", "قائمة الانتظار", "تحديث المكتبة", "تحديث التطبيق"};
+        new AlertDialog.Builder(this)
+                .setItems(opts, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (w == 0) { favOnly = true; setTab(1); }
+                        else if (w == 1) showQueue();
+                        else if (w == 2) { loadLibrary(); toast("بيدوّر على ملفات..."); }
+                        else checkUpdate();
+                    }
+                })
+                .show();
+    }
+
+    private Lib.Item lastPlayed() {
+        String id = Mem.last(this);
+        if (id == null) return null;
+        for (Lib.Item it : all) if (Pl.trackId(it).equals(id)) return it;
+        return null;
+    }
+
+    private java.util.List<Lib.Item> recentItems(int max) {
+        java.util.List<Lib.Item> out = new ArrayList<>();
+        for (String id : Mem.list(this, "recent")) {
+            for (Lib.Item it : all) {
+                if (Pl.trackId(it).equals(id)) { out.add(it); break; }
+            }
+            if (out.size() >= max) break;
+        }
+        return out;
+    }
+
+    private java.util.List<String[]> folderList() {
+        java.util.LinkedHashMap<String, Integer> m = new java.util.LinkedHashMap<>();
+        for (Lib.Item it : all) {
+            String f = it.folder == null || it.folder.isEmpty() ? "بدون مجلد" : it.folder;
+            Integer c = m.get(f);
+            m.put(f, c == null ? 1 : c + 1);
+        }
+        java.util.List<String[]> out = new ArrayList<>();
+        for (java.util.Map.Entry<String, Integer> e : m.entrySet()) {
+            out.add(new String[]{e.getKey(), String.valueOf(e.getValue())});
+        }
+        return out;
+    }
+
+    private String fmtDur(long ms) {
+        if (ms <= 0) return "—";
+        long s = ms / 1000;
+        long m = s / 60;
+        long h = m / 60;
+        if (h > 0) return num(h + ":" + String.format(Locale.US, "%02d:%02d", m % 60, s % 60));
+        return num(m + ":" + String.format(Locale.US, "%02d", s % 60));
+    }
+
+    /** يحوّل الأرقام ل٠١٢٣ لو المستخدم اختار كده. */
+    private String num(String v) {
+        try {
+            if (!"arabic".equals(prefs().getString("digits", "western"))) return v;
+            char[] c = v.toCharArray();
+            for (int i = 0; i < c.length; i++) {
+                if (c[i] >= '0' && c[i] <= '9') c[i] = (char) ('\u0660' + (c[i] - '0'));
+            }
+            return new String(c);
+        } catch (Throwable t) { return v; }
     }
 
     private void showVideo(final List<Lib.Item> q, final int idx) {
@@ -407,27 +1017,20 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (videoBox != null) { hideVideo(); return; }
-        if (screen == 2) { showPlaylists(); return; }
-        if (screen == 1 || screen == 3) { goHome(); return; }
+        if (screen == 2 || screen == 3 || screen == 1) { goHome(); return; }
+        if (tab != 0) { setTab(0); return; }
         super.onBackPressed();
     }
 
     private void goHome() {
-        try {
-            screen = 0;
-            if (wrap != null && homeRoot != null) {
-                wrap.removeAllViews();
-                wrap.addView(homeRoot, new android.widget.FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            }
-        } catch (Throwable t) { showFatal(t); }
+        setTab(0);
     }
 
     private void swap(View v) {
         try {
-            if (wrap == null) return;
-            wrap.removeAllViews();
-            wrap.addView(v, new android.widget.FrameLayout.LayoutParams(
+            if (body == null) return;
+            body.removeAllViews();
+            body.addView(v, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } catch (Throwable t) { showFatal(t); }
     }
@@ -507,6 +1110,8 @@ public class MainActivity extends Activity {
     /* ---------- شاشة قوائم التشغيل ---------- */
     private void showPlaylists() {
         try {
+            setTab(2);
+            if (true) return;
             screen = 1;
             final List<Pl.Row> rows = Pl.all(this);
             LinearLayout box = screenShell("قوائم التشغيل", false);
@@ -699,7 +1304,8 @@ public class MainActivity extends Activity {
                         try {
                             all.clear();
                             all.addAll(items);
-                            filter(search.getText().toString());
+                            if (tab == 0) setTab(0);
+                            else filter(libSearch == null ? "" : libSearch.getText().toString());
                         } catch (Throwable t) { showFatal(t); }
                     }
                 });
@@ -708,20 +1314,43 @@ public class MainActivity extends Activity {
     }
 
     private void filter(String q) {
-        String s = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        String s2 = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
         shown.clear();
         for (Lib.Item it : all) {
-            if (s.isEmpty() || it.title.toLowerCase(Locale.ROOT).contains(s)
-                    || it.folder.toLowerCase(Locale.ROOT).contains(s)) shown.add(it);
+            if (mediaFilter == 1 && it.video) continue;
+            if (mediaFilter == 2 && !it.video) continue;
+            if (favOnly && !Mem.isFav(this, Pl.trackId(it))) continue;
+            if (folderFilter != null) {
+                String f = it.folder == null || it.folder.isEmpty() ? "بدون مجلد" : it.folder;
+                if (!f.equals(folderFilter)) continue;
+            }
+            if (s2.isEmpty() || it.title.toLowerCase(Locale.ROOT).contains(s2)
+                    || it.folder.toLowerCase(Locale.ROOT).contains(s2)) shown.add(it);
         }
-        adapter.notifyDataSetChanged();
-        boolean none = shown.isEmpty();
-        empty.setVisibility(none ? View.VISIBLE : View.GONE);
-        list.setVisibility(none ? View.GONE : View.VISIBLE);
-        String base = all.isEmpty() ? "مشغل الصوت والفيديو" : all.size() + " ملف في مكتبتك";
-        int pl = Legacy.playlists(MainActivity.this);
-        sub.setText(pl > 0 ? base + " · " + pl + " قائمة محفوظة" : base);
-        refreshResume();
+        sortShown();
+        if (adapter != null) adapter.notifyDataSetChanged();
+        if (libEmpty != null) {
+            boolean none = shown.isEmpty();
+            libEmpty.setVisibility(none ? View.VISIBLE : View.GONE);
+            libEmpty.setText(all.isEmpty() ? "مكتبتك فاضية — اسمح بالوصول للملفات" : "مفيش حاجة مطابقة");
+        }
+        if (hdSub != null && tab == 1) {
+            hdSub.setText(num(String.valueOf(shown.size())) + " من " + num(String.valueOf(all.size())) + " ملف");
+        }
+        if (tab == 0 && body != null) {
+            // الرئيسية بتتبني من جديد لما البيانات تتغير
+        }
+    }
+
+    private void sortShown() {
+        java.util.Collections.sort(shown, new java.util.Comparator<Lib.Item>() {
+            @Override public int compare(Lib.Item a, Lib.Item b) {
+                if (sortMode == 0) return a.title.compareToIgnoreCase(b.title);
+                if (sortMode == 2) return Long.compare(b.size, a.size);
+                if (sortMode == 3) return Long.compare(b.dur, a.dur);
+                return Long.compare(b.added, a.added);
+            }
+        });
     }
 
     private class Adapter extends BaseAdapter {
@@ -730,29 +1359,35 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int i) { return shown.get(i).id; }
         @Override public View getView(int pos, View v, ViewGroup parent) {
             LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(dp(16), dp(12), dp(16), dp(12));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.WHITE);
-            bg.setCornerRadius(dp(14));
-            row.setBackground(bg);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(dp(12), dp(4), dp(12), dp(4));
-            row.setLayoutParams(lp);
 
             Lib.Item it = shown.get(pos);
-            TextView t = new TextView(MainActivity.this);
-            t.setText((Mem.isFav(MainActivity.this, Pl.trackId(it)) ? "★ " : "") + it.title);
-            t.setTextSize(16);
-            t.setTextColor(0xFF1E2A1B);
-            t.setTypeface(Typeface.DEFAULT_BOLD);
-            row.addView(t);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Ui.round(MainActivity.this, Ui.card(), 18));
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp2.setMargins(dp(14), dp(4), dp(14), dp(4));
+            row.setLayoutParams(lp2);
 
-            TextView m = new TextView(MainActivity.this);
-            m.setText(metaOf(it));
-            m.setTextSize(12);
-            m.setTextColor(GREEN2);
-            row.addView(m);
+            TextView dur = Ui.label(MainActivity.this, fmtDur(it.dur), 12, Ui.sub(), false);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = dp(8);
+            row.addView(dur, dlp);
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.END);
+            TextView t = Ui.label(MainActivity.this,
+                    (Mem.isFav(MainActivity.this, Pl.trackId(it)) ? "★ " : "") + it.title, 15, Ui.text(), true);
+            t.setGravity(Gravity.END);
+            TextView m = Ui.label(MainActivity.this, metaOf(it), 11, Ui.sub(), false);
+            m.setGravity(Gravity.END);
+            col.addView(t);
+            col.addView(m);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(Ui.cover(MainActivity.this, it.title, 54));
             return row;
         }
     }
@@ -1089,7 +1724,7 @@ public class MainActivity extends Activity {
                         @Override public void onClick(DialogInterface d, int w) {
                             if (w == 0) {
                                 Mem.toggleFav(MainActivity.this, id);
-                                filter(search.getText().toString());
+                                filter(libSearch == null ? "" : libSearch.getText().toString());
                                 toast(fav ? "اتشال من المفضلة" : "اتضاف للمفضلة");
                             } else if (w == 1) {
                                 addToPlaylist(it);
