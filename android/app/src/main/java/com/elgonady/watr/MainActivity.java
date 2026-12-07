@@ -1895,15 +1895,15 @@ public class MainActivity extends Activity {
     private void saveEngine(int e) {
         try {
             if (vItem == null) return;
-            prefs().edit().putString("vengine_" + vItem.id, e == 0 ? "vv" : (e == 1 ? "exo" : "sys")).apply();
+            prefs().edit().putString("vengine_" + vItem.id, e == 0 ? "exo" : (e == 1 ? "vv" : "sys")).apply();
         } catch (Throwable ignored) { }
     }
 
     private int savedEngine() {
         try {
             if (vItem == null) return 0;
-            String v = prefs().getString("vengine_" + vItem.id, "vv");
-            if ("exo".equals(v)) return 1;
+            String v = prefs().getString("vengine_" + vItem.id, "exo");
+            if ("vv".equals(v)) return 1;
             if ("sys".equals(v)) return 2;
         } catch (Throwable ignored) { }
         return 0;
@@ -1919,13 +1919,7 @@ public class MainActivity extends Activity {
                 return;
             }
             if (e == 0) {
-                if (vsurf != null) vsurf.setVisibility(View.GONE);
-                try { Playback.pauseIfAny(); } catch (Throwable ignored) { }
-                if (vv == null) return;
-                vv.setVisibility(View.VISIBLE);
-                vv.setVideoURI(vItem.uri);
-                vv.requestFocus();
-            } else {
+                /* ExoPlayer على SurfaceView حقيقي */
                 if (vv != null) {
                     vv.setVisibility(View.GONE);
                     try { vv.stopPlayback(); } catch (Throwable ignored) { }
@@ -1933,10 +1927,28 @@ public class MainActivity extends Activity {
                 if (vsurf == null) return;
                 vsurf.setVisibility(View.VISIBLE);
                 Playback.attachSurface(vsurf);
-                List<Lib.Item> one = new ArrayList<>();
+                final List<Lib.Item> one = new ArrayList<>();
                 one.add(vItem);
-                Playback.setQueue(this, one, 0);
-                if (vtoggle != null) vtoggle.setText("إيقاف");
+                vlog("ExoPlayer", "start with surface");
+                uiH.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            if (videoBox == null || vEngine != 0) return;
+                            Playback.setQueue(MainActivity.this, one, 0);
+                            if (vtoggle != null) vtoggle.setText("إيقاف");
+                        } catch (Throwable t) {
+                            vlog("ExoPlayer", "start failed " + t);
+                        }
+                    }
+                }, 250);
+            } else {
+                /* VideoView كبديل */
+                try { Playback.pauseIfAny(); } catch (Throwable ignored) { }
+                if (vsurf != null) vsurf.setVisibility(View.GONE);
+                if (vv == null) return;
+                vv.setVisibility(View.VISIBLE);
+                vv.setVideoURI(vItem.uri);
+                vv.requestFocus();
             }
             vLastTouch = System.currentTimeMillis();
             uiH.removeCallbacks(VTICK);
@@ -2085,10 +2097,23 @@ public class MainActivity extends Activity {
             varea.setBackgroundColor(Color.BLACK);
             vv = new android.widget.VideoView(this);
             vv.setBackgroundColor(Color.BLACK);
+            int sw0 = getResources().getDisplayMetrics().widthPixels;
             varea.addView(vv, new android.widget.FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+                    sw0, (int) (sw0 * 9 / 16.0), Gravity.CENTER));
+            vv.setVisibility(View.GONE);
+            vv.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(android.view.SurfaceHolder h) {
+                    vlog("surface", "created " + h.getSurfaceFrame().width() + "x" + h.getSurfaceFrame().height());
+                }
+                @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) {
+                    vlog("surface", "changed " + w + "x" + hh);
+                }
+                @Override public void surfaceDestroyed(android.view.SurfaceHolder h) {
+                    vlog("surface", "destroyed");
+                }
+            });
             vsurf = new android.view.SurfaceView(this);
-            vsurf.setVisibility(View.GONE);
+            vsurf.setVisibility(View.VISIBLE);
             varea.addView(vsurf, new android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
             final View.OnClickListener tap = new View.OnClickListener() {
@@ -2218,6 +2243,13 @@ public class MainActivity extends Activity {
                         long d = m.getDuration();
                         if (d > 0) vdurMs = d;
                         int vw = m.getVideoWidth(), vh = m.getVideoHeight();
+                        vlog("VideoView", "prepared dur=" + d + " video=" + vw + "x" + vh);
+                        if (vw <= 0 || vh <= 0) {
+                            vlog("VideoView", "no video track — switching");
+                            saveEngine(2);
+                            startEngine(2);
+                            return;
+                        }
                         if (vw > 0 && vh > 0 && varea != null && !vFill) {
                             int aw = varea.getWidth();
                             if (aw <= 0) aw = getResources().getDisplayMetrics().widthPixels;
@@ -2255,8 +2287,8 @@ public class MainActivity extends Activity {
             vv.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(android.media.MediaPlayer m, int what, int extra) {
                     vlog("VideoView", "error what=" + what + " extra=" + extra);
-                    saveEngine(1);
-                    startEngine(1);
+                    saveEngine(2);
+                    startEngine(2);
                     return true;
                 }
             });
@@ -2268,10 +2300,34 @@ public class MainActivity extends Activity {
                 }
                 @Override public void onError(String message) {
                     vlog("ExoPlayer", "error " + message);
-                    saveEngine(2);
-                    startEngine(2);
+                    saveEngine(1);
+                    startEngine(1);
                 }
-                @Override public void onVideoSize(int w, int h) { }
+                @Override public void onVideoSize(int w, int h) {
+                    try {
+                        if (w <= 0 || h <= 0 || vsurf == null || varea == null) return;
+                        vlog("ExoPlayer", "video size " + w + "x" + h);
+                        int aw = varea.getWidth();
+                        if (aw <= 0) aw = getResources().getDisplayMetrics().widthPixels;
+                        int ah = varea.getHeight();
+                        if (ah <= 0) ah = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
+                        int w2 = aw;
+                        int h2 = (int) ((long) aw * h / w);
+                        if (h2 > ah) {
+                            h2 = ah;
+                            w2 = (int) ((long) ah * w / h);
+                        }
+                        android.view.ViewGroup.LayoutParams lp = vsurf.getLayoutParams();
+                        if (lp instanceof android.widget.FrameLayout.LayoutParams) {
+                            android.widget.FrameLayout.LayoutParams p = (android.widget.FrameLayout.LayoutParams) lp;
+                            p.width = Math.max(1, w2);
+                            p.height = Math.max(1, h2);
+                            p.gravity = Gravity.CENTER;
+                            vsurf.setLayoutParams(p);
+                            vsurf.requestLayout();
+                        }
+                    } catch (Throwable ignored) { }
+                }
             };
             Playback.addListener(vpl);
 
