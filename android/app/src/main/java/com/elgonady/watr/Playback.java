@@ -87,6 +87,10 @@ final class Playback {
         if (l != null && !LISTENERS.contains(l)) LISTENERS.add(l);
     }
 
+    static void removeListener(Listener l) {
+        if (l != null) LISTENERS.remove(l);
+    }
+
     static void setListener(Listener l) {
         LISTENERS.clear();
         uiListener = null;
@@ -138,6 +142,14 @@ final class Playback {
     static void pause(Context c) { exo(c).pause(); }
 
     static void seek(Context c, long ms) { exo(c).seekTo(ms); }
+
+    static long duration() {
+        try {
+            return exo == null ? 0 : Math.max(0, exo.getDuration());
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
 
     static long position() {
         try {
