@@ -24,7 +24,7 @@ jobs:
         run: |
           V=$(tr -d '[:space:]' < VERSION)
           echo "name=$V" >> "$GITHUB_OUTPUT"
-          echo "build=$((1000 + ${{ github.run_number }})" >> "$GITHUB_OUTPUT"
+          echo "build=$((1000 + ${{ github.run_number }}))" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen
         run: brew install xcodegen
