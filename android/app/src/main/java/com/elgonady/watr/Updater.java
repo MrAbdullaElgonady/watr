@@ -22,9 +22,18 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/** تحديث هادي من آخر إصدار على GitHub — من غير توكن ومن غير حساب. */
+/**
+ * تحديث هادي: بيسأل موقع وتر الأول (ملف صغير على elgonady.com)،
+ * وGitHub بيبقى احتياطي بس لو الموقع مش راد.
+ */
 final class Updater {
+    /** المصدر الأساسي: ملف JSON على موقع وتر. */
+    static final String SITE = "https://elgonady.com/downloads/watr-version.json";
+    /** الاحتياطي: آخر إصدار على GitHub. */
     static final String API = "https://api.github.com/repos/MrAbdullaElgonady/watr/releases/latest";
+    /** صفحة التطبيق اللي بتتفتح لو التثبيت التلقائي مش ممكن. */
+    static final String PAGE = "https://elgonady.com/watr/";
+
     static final Handler H = new Handler(Looper.getMainLooper());
 
     static class Info { public String tag, notes, apkUrl; public long size; }
@@ -58,6 +67,11 @@ final class Updater {
         } catch (Throwable e) { return 0; }
     }
 
+    static String myName(Context c) {
+        try { return String.valueOf(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName); }
+        catch (Throwable e) { return "0"; }
+    }
+
     /** الوسم v1.0.N والبناء بياخد versionCode = 1000 + N، فالمقارنة مضبوطة. */
     static boolean isNewer(Context c, String tag, long publishedMs) {
         int code = myCode(c);
@@ -66,6 +80,21 @@ final class Updater {
             if (code >= 1000) return 1000 + n > code;
         } catch (Throwable ignored) { }
         return publishedMs > installTime(c) + 60_000L;
+    }
+
+    static boolean isNewerName(Context c, String version) {
+        try {
+            String[] a = version.replaceFirst("^v", "").split("\\.");
+            String[] b = myName(c).replaceFirst("^v", "").split("\\.");
+            int len = Math.max(a.length, b.length);
+            for (int i = 0; i < len; i++) {
+                int x = i < a.length ? Integer.parseInt(a[i].trim()) : 0;
+                int y = i < b.length ? Integer.parseInt(b[i].trim()) : 0;
+                if (x > y) return true;
+                if (x < y) return false;
+            }
+        } catch (Throwable ignored) { }
+        return false;
     }
 
     /** بيفحص مرة كل 24 ساعة إلا لو force. لو مفيش نت بيرجع بهدوء. */
@@ -78,49 +107,86 @@ final class Updater {
         }
         new Thread(new Runnable() {
             @Override public void run() {
-                Info found = null;
-                String err = null;
-                try {
-                    HttpURLConnection h = (HttpURLConnection) new URL(API).openConnection();
-                    h.setConnectTimeout(8000);
-                    h.setReadTimeout(10000);
-                    h.setRequestProperty("Accept", "application/vnd.github+json");
-                    h.setRequestProperty("User-Agent", "Watr");
-                    if (h.getResponseCode() != 200) throw new Exception("HTTP " + h.getResponseCode());
-                    String body = readAll(h.getInputStream());
-                    JSONObject j = new JSONObject(body);
-                    String tag = j.getString("tag_name");
-                    long pub = parseDate(j.optString("published_at"));
-                    JSONArray as = j.optJSONArray("assets");
-                    String url = null;
-                    long size = 0;
-                    for (int i = 0; as != null && i < as.length(); i++) {
-                        JSONObject a = as.getJSONObject(i);
-                        if (a.optString("name").endsWith(".apk")) {
-                            url = a.getString("browser_download_url");
-                            size = a.optLong("size");
-                            break;
-                        }
-                    }
-                    sp(c).edit().putLong("last", System.currentTimeMillis()).putString("tag", tag)
-                            .putString("notes", j.optString("body", ""))
-                            .putString("url", url == null ? "" : url)
-                            .putLong("size", size).putLong("pub", pub).apply();
-                    if (url != null && isNewer(c, tag, pub)) {
-                        found = new Info();
-                        found.tag = tag;
-                        found.notes = j.optString("body", "");
-                        found.apkUrl = url;
-                        found.size = size;
-                    }
-                } catch (Throwable e) {
-                    err = "مفيش إنترنت أو مفيش رد دلوقتي";
-                }
+                Info found = fromSite(c);
+                if (found == null) found = fromGitHub(c);
                 final Info f = found;
-                final String e2 = err;
-                H.post(new Runnable() { @Override public void run() { cb.on(f, e2); } });
+                H.post(new Runnable() { @Override public void run() { cb.on(f, null); } });
             }
         }, "watr-update").start();
+    }
+
+    /** المصدر الأساسي: https://elgonady.com/downloads/watr-version.json */
+    private static Info fromSite(Context c) {
+        try {
+            HttpURLConnection h = (HttpURLConnection) new URL(SITE).openConnection();
+            h.setConnectTimeout(8000);
+            h.setReadTimeout(10000);
+            h.setRequestProperty("User-Agent", "Watr");
+            h.setRequestProperty("Cache-Control", "no-cache");
+            if (h.getResponseCode() != 200) return null;
+            JSONObject j = new JSONObject(readAll(h.getInputStream()));
+            String version = j.optString("version", "").trim();
+            if (version.isEmpty()) return null;
+            int code = j.optInt("code", 0);
+            String apk = j.optString("apk", "").trim();
+            long size = j.optLong("size", 0);
+            String notes = j.optString("notes", "");
+            String tag = version.startsWith("v") ? version : "v" + version;
+            sp(c).edit().putLong("last", System.currentTimeMillis())
+                    .putString("tag", tag).putString("notes", notes)
+                    .putString("url", apk).putLong("size", size)
+                    .putLong("pub", System.currentTimeMillis()).apply();
+            if (apk.isEmpty()) return null;
+            boolean newer = code > 0 ? code > myCode(c) : isNewerName(c, version);
+            if (!newer) return null;
+            Info i = new Info();
+            i.tag = tag;
+            i.notes = notes;
+            i.apkUrl = apk;
+            i.size = size;
+            return i;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** الاحتياطي: آخر إصدار على GitHub لو الموقع مش راد. */
+    private static Info fromGitHub(Context c) {
+        try {
+            HttpURLConnection h = (HttpURLConnection) new URL(API).openConnection();
+            h.setConnectTimeout(8000);
+            h.setReadTimeout(10000);
+            h.setRequestProperty("Accept", "application/vnd.github+json");
+            h.setRequestProperty("User-Agent", "Watr");
+            if (h.getResponseCode() != 200) return null;
+            JSONObject j = new JSONObject(readAll(h.getInputStream()));
+            String tag = j.getString("tag_name");
+            long pub = parseDate(j.optString("published_at"));
+            JSONArray as = j.optJSONArray("assets");
+            String url = null;
+            long size = 0;
+            for (int i = 0; as != null && i < as.length(); i++) {
+                JSONObject a = as.getJSONObject(i);
+                if (a.optString("name").endsWith(".apk")) {
+                    url = a.getString("browser_download_url");
+                    size = a.optLong("size");
+                    break;
+                }
+            }
+            sp(c).edit().putLong("last", System.currentTimeMillis()).putString("tag", tag)
+                    .putString("notes", j.optString("body", ""))
+                    .putString("url", url == null ? "" : url)
+                    .putLong("size", size).putLong("pub", pub).apply();
+            if (url == null || !isNewer(c, tag, pub)) return null;
+            Info i = new Info();
+            i.tag = tag;
+            i.notes = j.optString("body", "");
+            i.apkUrl = url;
+            i.size = size;
+            return i;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     static long parseDate(String s) {
@@ -200,6 +266,16 @@ final class Updater {
         return new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()));
     }
 
+    /** يفتح صفحة التطبيق على موقع وتر. */
+    static void openPage(Context c) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setData(Uri.parse(PAGE));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        } catch (Throwable ignored) { }
+    }
+
     /** التثبيت من خلال جلسة PackageInstaller — من غير FileProvider ولا مسار ملف. */
     static void install(Context c) {
         try {
@@ -229,14 +305,7 @@ final class Updater {
             s.close();
         } catch (Throwable t) {
             Log.w("install: " + t);
-            try {
-                android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                i.setDataAndType(android.net.Uri.parse("https://github.com/MrAbdullaElgonady/watr/releases/latest"),
-                        "text/html").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                c.startActivity(i);
-            } catch (Throwable ignored) { }
+            openPage(c);
         }
     }
-
 }
-

@@ -1,7 +1,7 @@
 /* وتر — service worker: بيخلي التطبيق يفتح من غير نت بعد أول مرة. */
 'use strict';
 
-const CACHE = 'watr-v7';
+const CACHE = 'watr-v8';
 const SHELL = [
   './',
   './index.html',
