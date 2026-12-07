@@ -84,6 +84,7 @@ function haptic() {
 const IS_NATIVE = typeof window.WatrNative !== 'undefined';
 const IS_DESK = typeof window.watrDesktop !== 'undefined';
 const P = { kind: IS_NATIVE ? 'android' : IS_DESK ? 'windows' : 'web' };
+S.upd = null; S.updPct = -1; S.updDone = false; S.updErr = '';
 
 /* ---- تخزين الإعدادات ---- */
 P.prefsAll = function () {
@@ -480,16 +481,55 @@ function render() {
   paintProgress();
 }
 
+/* ---- كارت التحديث (زي نور) ---- */
+const UPD_ICON = '<svg class="i sm" viewBox="0 0 24 24"><path d="M12 3.5v11.5"/><path d="m7 10.5 5 5 5-5"/><path d="M4.5 20h15"/></svg>';
+(function () { try { if (document.getElementById('updCss')) return; var s = document.createElement('style'); s.id = 'updCss';
+  s.textContent = '.upd { background: #D6E5BC; border: 1px solid #A9C47F; border-radius: 26px; padding: 14px 16px; margin: 2px 0 14px; }\nbody.dark .upd { background: #24381F; border-color: #3E5A2C; }\n.upd-h { display: flex; align-items: center; gap: 6px; }\n.upd-t { flex: 1; font-size: 16px; font-weight: 700; color: #2F4A24; }\nbody.dark .upd-t { color: #C9E3A8; }\n.upd-x { background: none; border: 0; padding: 4px; color: #4F6F3A; opacity: .7; }\nbody.dark .upd-x { color: #A9C47F; }\n.upd-n { font-size: 12px; color: #4F6F3A; margin-top: 4px; white-space: pre-wrap; }\nbody.dark .upd-n { color: #B9CDA8; }\n.upd-s { font-size: 12px; color: #4F6F3A; margin-top: 6px; opacity: .9; }\nbody.dark .upd-s { color: #B9CDA8; }\n.upd-ok { font-size: 13px; font-weight: 600; color: #2F4A24; margin-top: 6px; }\nbody.dark .upd-ok { color: #C9E3A8; }\n.upd-e { font-size: 12px; color: #8A3B2E; margin-top: 6px; }\n.upd-bar { height: 6px; border-radius: 99px; background: rgba(47, 74, 36, .18); overflow: hidden; margin-top: 8px; }\n.upd-bar i { display: block; height: 100%; background: #4F6F3A; border-radius: 99px; transition: width .2s; }\n.upd-b { width: 100%; height: 46px; margin-top: 10px; }'; document.head.appendChild(s); } catch (e) { } })();
+
+function updHTML() {
+  const u = S.upd;
+  if (!u || !u.tag) return '';
+  if (S.prefs && S.prefs.updSkip === u.tag) return '';
+  const mb = u.size ? Math.round(u.size / 1048576) : 0;
+  const notes = String(u.notes || '').trim().slice(0, 400);
+  let label = 'نزّل وسطّب';
+  if (S.updDone) label = 'سطّب دلوقتي';
+  else if (S.updPct >= 0) label = 'بينزّل... ' + S.updPct + '%';
+  const pct = S.updDone ? 100 : Math.max(0, S.updPct || 0);
+  return '<div class="upd" id="updCard">' +
+    '<div class="upd-h"><div class="upd-t">تحديث جديد  ' + esc(u.tag) + '</div>' +
+    '<button class="upd-x" data-act="updskip" aria-label="إغلاق">' + icon('x', 'sm') + '</button></div>' +
+    (notes ? '<div class="upd-n">' + esc(notes) + '</div>' : '') +
+    (mb ? '<div class="upd-s">الحجم حوالي ' + num(mb) + ' ميجا</div>' : '') +
+    (S.updDone ? '<div class="upd-ok">خلص التنزيل</div>' : '') +
+    (S.updErr ? '<div class="upd-e">' + esc(S.updErr) + '</div>' : '') +
+    (!S.updDone && pct > 0 ? '<div class="upd-bar"><i style="width:' + pct + '%"></i></div>' : '') +
+    '<button class="btn primary upd-b" data-act="updgo">' + UPD_ICON + ' ' + label + '</button>' +
+    '</div>';
+}
+function updPaint() {
+  const c = el('#updCard');
+  if (!c) { if (S.screen === 'home') render(); return; }
+  const html = updHTML();
+  if (!html) { c.remove(); return; }
+  const t = document.createElement('div');
+  t.innerHTML = html;
+  c.replaceWith(t.firstChild);
+}
+function updCheck(force) {
+  try { if (IS_NATIVE) WatrNative.updCheck(!!force); } catch (e) { }
+}
+
 function homeHTML() {
   const items = S.items;
   if (!items.length && permMissing()) {
-    return '<div class="view">' + emptyHTML('محتاج إذن الملفات',
+    return '<div class="view">' + updHTML() + emptyHTML('محتاج إذن الملفات',
       'وتر مش قادر يقرأ ملفات الجهاز. اضغط الزر تحت واسمح بالوصول للملفات، وبعدها هيلاقي مقاطعك لوحده.',
       '<button class="btn primary" data-act="grantmedia">' + icon('folder', 'sm') + ' اسمح بالوصول للملفات</button>' +
       '<button class="btn ghost" data-act="rescan">' + icon('refresh', 'sm') + ' حاول تاني</button>') + '</div>';
   }
   if (!items.length) {
-    return '<div class="view">' + emptyHTML('مكتبتك فاضية',
+    return '<div class="view">' + updHTML() + emptyHTML('مكتبتك فاضية',
       'لسه مفيش مقاطع صوت أو فيديو. اضغط تحديث المكتبة، أو اختار مجلد من جهازك ووتر هيلاقي الملفات لوحده.',
       '<button class="btn primary" data-act="rescan">' + icon('refresh', 'sm') + ' حدّث المكتبة</button>' +
       '<button class="btn ghost" data-act="pickfolder">' + icon('folder', 'sm') + ' اختار مجلد</button>') + '</div>';
@@ -497,7 +537,7 @@ function homeHTML() {
   const lastId = S.recent[0];
   const last = lastId ? S.byId.get(lastId) : null;
   const res = last ? resumeOf(last.id) : 0;
-  let html = '<div class="view">';
+  let html = '<div class="view">' + updHTML();
   if (last) {
     const pct = res && last.dur ? Math.min(100, Math.round(res / last.dur * 100)) : 0;
     html += '<div class="card resume" data-act="resume">' +
@@ -1125,6 +1165,13 @@ document.addEventListener('click', ev => {
     case 'screenmenu': screenMenu(); break;
     case 'gotolib': go('library'); break;
     case 'gotosettings': go('settings'); break;
+    case 'updgo':
+      if (S.updDone) { try { WatrNative.updInstall(); } catch (e) { } }
+      else if (S.updPct >= 0) { toast('بينزّل… استنى شوية'); }
+      else { S.updPct = 0; S.updErr = ''; updPaint(); try { WatrNative.updDownload(); } catch (e) { S.updPct = -1; updPaint(); } }
+      break;
+    case 'updskip': if (S.upd) P.prefsSet({ updSkip: S.upd.tag }); updPaint(); break;
+    case 'updcheck': updCheck(true); toast('بندوّر على تحديث…'); break;
     case 'mediatab': S.media = d.v; S.folder = null; P.prefsSet({ mediaTab: d.v }); render(); break;
     case 'viewtoggle': S.view = S.view === 'rows' ? 'grid' : 'rows'; P.prefsSet({ view: S.view }); render(); break;
     case 'sortmenu': sortMenu(); break;
@@ -1380,6 +1427,17 @@ window.WatrUI = {
       else if (e.type === 'scan') { flushScan(e.list, e.error); }
       else if (e.type === 'intent') { openIntent(e.uri, e.mime); }
       else if (e.type === 'back') { handleBack(); }
+      else if (e.type === 'upd') {
+        if (e.none || !e.tag) { S.upd = null; }
+        else { S.upd = { tag: e.tag, notes: e.notes || '', size: e.size || 0 }; S.updPct = -1; S.updDone = false; S.updErr = ''; }
+        if (S.screen === 'home') render(); else updPaint();
+      }
+      else if (e.type === 'updProgress') { S.updPct = e.pct || 0; updPaint(); }
+      else if (e.type === 'updDone') { S.updDone = true; S.updPct = 100; updPaint(); }
+      else if (e.type === 'updError') { S.updPct = -1; S.updErr = e.msg || 'التنزيل وقف'; updPaint(); toast(S.updErr); }
+      else if (e.type === 'resume') {
+        if (!S.updLastCheck || Date.now() - S.updLastCheck > 900000) { S.updLastCheck = Date.now(); updCheck(true); }
+      }
     } catch (err) { }
   }
 };
@@ -1459,6 +1517,7 @@ function boot() {
   els('.nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
   render();
   setTimeout(function () { rescan(false); }, 700);
+  setTimeout(function () { S.updLastCheck = Date.now(); updCheck(false); }, 1500);
   try { if (IS_NATIVE) { const p = WatrNative.pendingIntent(); if (p) { const o = JSON.parse(p); if (o.uri) openIntent(o.uri, o.mime); } } } catch (e) { }
 }
 document.addEventListener('DOMContentLoaded', boot);
