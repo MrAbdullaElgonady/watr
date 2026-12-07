@@ -2758,7 +2758,7 @@ public class MainActivity extends Activity {
         @Override public Object getItem(int i) { return shown.get(i); }
         @Override public long getItemId(int i) { return shown.get(i).id; }
         @Override public View getView(int pos, View v, ViewGroup parent) {
-            return rowView(shown.get(pos), v, shown);
+            return rowView(shown.get(pos), v);
         }
     }
 
