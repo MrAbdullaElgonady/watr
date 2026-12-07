@@ -2,7 +2,15 @@ package com.elgonady.watr;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentUris;
+import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.MediaStore;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -54,6 +62,8 @@ public class MainActivity extends Activity {
     private Button vtoggle;
     private boolean dragging;
     private long vdur;
+    private View homeRoot;
+    private int screen = 0; // 0 = الرئيسية، 1 = قوائم التشغيل، 2 = قائمة واحدة
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -149,6 +159,18 @@ public class MainActivity extends Activity {
         sub.setTextColor(GOLD);
         sub.setTextSize(13);
         header.addView(sub);
+
+        Button plBtn = new Button(this);
+        plBtn.setText("قوائم التشغيل");
+        plBtn.setAllCaps(false);
+        plBtn.setTextColor(Color.WHITE);
+        plBtn.setBackgroundColor(GREEN2);
+        plBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showPlaylists(); }
+        });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        plp.topMargin = dp(8);
+        header.addView(plBtn, plp);
         root.addView(header);
 
         banner = new LinearLayout(this);
@@ -194,10 +216,19 @@ public class MainActivity extends Activity {
             @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { open(shown.get(pos)); }
         });
 
+        TextView ver = new TextView(this);
+        ver.setText("وتر · الإصدار " + versionName());
+        ver.setTextSize(11);
+        ver.setTextColor(GREEN2);
+        ver.setGravity(Gravity.CENTER);
+        ver.setPadding(0, dp(6), 0, dp(10));
+        root.addView(ver);
+
         wrap = new android.widget.FrameLayout(this);
         wrap.addView(root, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(wrap);
+        homeRoot = root;
     }
 
     private void showVideo(final List<Lib.Item> q, final int idx) {
@@ -291,7 +322,227 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (videoBox != null) { hideVideo(); return; }
+        if (screen == 2) { showPlaylists(); return; }
+        if (screen == 1) { goHome(); return; }
         super.onBackPressed();
+    }
+
+    private void goHome() {
+        try {
+            screen = 0;
+            if (wrap != null && homeRoot != null) {
+                wrap.removeAllViews();
+                wrap.addView(homeRoot, new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    private void swap(View v) {
+        try {
+            if (wrap == null) return;
+            wrap.removeAllViews();
+            wrap.addView(v, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    private String versionName() {
+        try {
+            return String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** هيكل شاشة داخلية: هيدر أخضر فيه رجوع + عنوان، وبعده محتوى. */
+    private LinearLayout screenShell(String title, final boolean toPlaylists) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(CREAM);
+        box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(GREEN);
+        header.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        Button back = new Button(this);
+        back.setText("رجوع");
+        back.setAllCaps(false);
+        back.setTextColor(Color.WHITE);
+        back.setBackgroundColor(GREEN2);
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (toPlaylists) showPlaylists(); else goHome();
+            }
+        });
+        header.addView(back, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(20);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tp.leftMargin = dp(12);
+        header.addView(t, tp);
+        box.addView(header);
+        return box;
+    }
+
+    private void play(List<Lib.Item> q, int idx) {
+        try {
+            if (q == null || q.isEmpty()) return;
+            final int i = Math.max(0, Math.min(idx, q.size() - 1));
+            Lib.Item it = q.get(i);
+            if (it.video) {
+                showVideo(q, i);
+            } else {
+                Intent s = new Intent(this, MediaService.class);
+                s.setAction(MediaService.ACTION_PLAY_LIST);
+                MediaService.setPending(q, i);
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
+            }
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    /* ---------- شاشة قوائم التشغيل ---------- */
+    private void showPlaylists() {
+        try {
+            screen = 1;
+            final List<Pl.Row> rows = Pl.all(this);
+            LinearLayout box = screenShell("قوائم التشغيل", false);
+
+            if (rows.isEmpty()) {
+                TextView none = new TextView(this);
+                none.setText("مفيش قوائم تشغيل محفوظة من النسخة القديمة. القوائم اللي كنت عاملها في 1.0.10 هتظهر هنا لو كانت محفوظة.");
+                none.setTextSize(15);
+                none.setTextColor(GREEN2);
+                none.setPadding(dp(20), dp(24), dp(20), dp(24));
+                box.addView(none);
+                swap(box);
+                return;
+            }
+
+            ListView lv = new ListView(this);
+            lv.setDividerHeight(0);
+            lv.setBackgroundColor(CREAM);
+            final List<Pl.Row> data = rows;
+            lv.setAdapter(new BaseAdapter() {
+                @Override public int getCount() { return data.size(); }
+                @Override public Object getItem(int i) { return data.get(i); }
+                @Override public long getItemId(int i) { return i; }
+                @Override public View getView(int pos, View v, ViewGroup parent) {
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setPadding(dp(16), dp(12), dp(16), dp(12));
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(Color.WHITE);
+                    bg.setCornerRadius(dp(14));
+                    row.setBackground(bg);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.setMargins(dp(12), dp(4), dp(12), dp(4));
+                    row.setLayoutParams(lp);
+
+                    Pl.Row r = data.get(pos);
+                    TextView t = new TextView(MainActivity.this);
+                    t.setText("🎵 " + r.name);
+                    t.setTextSize(16);
+                    t.setTextColor(0xFF1E2A1B);
+                    t.setTypeface(Typeface.DEFAULT_BOLD);
+                    row.addView(t);
+
+                    TextView m = new TextView(MainActivity.this);
+                    m.setText(r.ids.size() + " مقطع");
+                    m.setTextSize(12);
+                    m.setTextColor(GREEN2);
+                    row.addView(m);
+                    return row;
+                }
+            });
+            lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { showPlaylist(rows.get(pos)); }
+            });
+            box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            swap(box);
+        } catch (Throwable t) { showFatal(t); }
+    }
+
+    private void showPlaylist(final Pl.Row r) {
+        try {
+            screen = 2;
+            final List<Lib.Item> items = Pl.resolve(this, r);
+            LinearLayout box = screenShell(r.name, true);
+
+            TextView count = new TextView(this);
+            count.setText(items.isEmpty()
+                    ? "مفيش مقاطع متاحة من القائمة دي على الجهاز دلوقتي (" + r.ids.size() + " مقطع محفوظ)"
+                    : items.size() + " مقطع جاهز للتشغيل");
+            count.setTextSize(13);
+            count.setTextColor(GREEN2);
+            count.setPadding(dp(16), dp(10), dp(16), dp(6));
+            box.addView(count);
+
+            if (!items.isEmpty()) {
+                Button playAll = new Button(this);
+                playAll.setText("تشغيل الكل");
+                playAll.setAllCaps(false);
+                playAll.setTextColor(Color.WHITE);
+                playAll.setBackgroundColor(GREEN2);
+                playAll.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { play(items, 0); }
+                });
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+                bp.setMargins(dp(16), 0, dp(16), dp(8));
+                box.addView(playAll, bp);
+            }
+
+            ListView lv = new ListView(this);
+            lv.setDividerHeight(0);
+            lv.setBackgroundColor(CREAM);
+            final List<Lib.Item> data = items;
+            lv.setAdapter(new BaseAdapter() {
+                @Override public int getCount() { return data.size(); }
+                @Override public Object getItem(int i) { return data.get(i); }
+                @Override public long getItemId(int i) { return data.get(i).id; }
+                @Override public View getView(int pos, View v, ViewGroup parent) {
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setPadding(dp(16), dp(12), dp(16), dp(12));
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(Color.WHITE);
+                    bg.setCornerRadius(dp(14));
+                    row.setBackground(bg);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.setMargins(dp(12), dp(4), dp(12), dp(4));
+                    row.setLayoutParams(lp);
+
+                    Lib.Item it = data.get(pos);
+                    TextView t = new TextView(MainActivity.this);
+                    t.setText((it.video ? "🎬 " : "🎵 ") + it.title);
+                    t.setTextSize(15);
+                    t.setTextColor(0xFF1E2A1B);
+                    row.addView(t);
+
+                    TextView m = new TextView(MainActivity.this);
+                    m.setText(it.folder + " · " + it.ext.toUpperCase());
+                    m.setTextSize(12);
+                    m.setTextColor(GREEN2);
+                    row.addView(m);
+                    return row;
+                }
+            });
+            lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { play(items, pos); }
+            });
+            box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            swap(box);
+        } catch (Throwable t) { showFatal(t); }
     }
 
     private void open(Lib.Item it) {
@@ -459,4 +710,103 @@ public class MainActivity extends Activity {
         });
         banner.setVisibility(View.VISIBLE);
     }
+
+    /** قوائم التشغيل: من بيانات 1.0.10 لمقاطع حقيقية في المكتبة. */
+static final class Pl {
+
+    static class Row {
+        String id = "";
+        String name = "";
+        final List<String> ids = new ArrayList<String>();
+    }
+
+    private Pl() { }
+
+    static List<Row> all(Context c) {
+        List<Row> out = new ArrayList<Row>();
+        try {
+            android.content.SharedPreferences np = c.getSharedPreferences("watr_native", Context.MODE_PRIVATE);
+            String ui = np.getString("legacy_ui", null);
+            if (ui == null || ui.isEmpty()) return out;
+            JSONObject o = new JSONObject(ui);
+            JSONArray arr = o.optJSONArray("playlists");
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject p = arr.optJSONObject(i);
+                if (p == null) continue;
+                Row r = new Row();
+                r.id = p.optString("id", "pl" + i);
+                r.name = p.optString("name", "قائمة");
+                JSONArray ids = p.optJSONArray("ids");
+                if (ids != null) {
+                    for (int j = 0; j < ids.length(); j++) {
+                        String s = ids.optString(j, null);
+                        if (s != null && !s.isEmpty()) r.ids.add(s);
+                    }
+                }
+                out.add(r);
+            }
+        } catch (Throwable t) {
+            Log.w("pl read: " + t);
+        }
+        return out;
+    }
+
+    /** بيحوّل معرفات المقاطع القديمة لعناصر مكتبة. بيرجع اللي لقاه بس. */
+    static List<Lib.Item> resolve(Context c, Row r) {
+        List<Lib.Item> out = new ArrayList<Lib.Item>();
+        for (String sid : r.ids) {
+            try {
+                if (sid == null || sid.length() < 3) continue;
+                if (sid.charAt(0) != 'm') continue;   // f<hash> مش قابل للاسترجاع
+                boolean video = sid.endsWith("v");
+                long id = Long.parseLong(sid.substring(1, sid.length() - 1));
+                Lib.Item it = one(c, id, video);
+                if (it != null) out.add(it);
+            } catch (Throwable t) {
+                Log.w("pl resolve: " + t);
+            }
+        }
+        return out;
+    }
+
+    private static Lib.Item one(Context c, long id, boolean video) {
+        Uri base = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        Uri uri = ContentUris.withAppendedId(base, id);
+        Cursor cur = null;
+        try {
+            cur = c.getContentResolver().query(uri, new String[]{
+                    MediaStore.MediaColumns.TITLE,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.MIME_TYPE,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATA
+            }, null, null, null);
+            if (cur == null || !cur.moveToFirst()) return null;
+            Lib.Item it = new Lib.Item();
+            it.id = id;
+            it.video = video;
+            it.uri = uri;
+            it.title = cur.getString(0);
+            String name = cur.getString(1);
+            if (name == null) name = "";
+            it.mime = cur.getString(2) == null ? "" : cur.getString(2);
+            it.size = cur.getLong(3);
+            int dot = name.lastIndexOf('.');
+            it.ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : "";
+            if (it.title == null || it.title.isEmpty()) it.title = dot > 0 ? name.substring(0, dot) : name;
+            String path = cur.getString(4);
+            if (path != null) {
+                int s1 = path.lastIndexOf('/');
+                int s2 = s1 > 0 ? path.lastIndexOf('/', s1 - 1) : -1;
+                it.folder = s2 >= 0 ? path.substring(s2 + 1, s1) : "";
+            }
+            return it;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (cur != null) try { cur.close(); } catch (Throwable ignored) { }
+        }
+    }
+}
 }
