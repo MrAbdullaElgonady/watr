@@ -100,6 +100,41 @@ final class Playback {
         exo(c).setPlaybackParameters(new androidx.media3.common.PlaybackParameters(s));
     }
 
+    static float currentSpeed() {
+        try {
+            return exo == null ? 1f : exo.getPlaybackParameters().speed;
+        } catch (Throwable t) {
+            return 1f;
+        }
+    }
+
+    /** قائمة الانتظار الحالية زي ما المشغل شايفها. */
+    static List<Lib.Item> queue() { return new ArrayList<>(queue); }
+
+    static int index() { return index; }
+
+    /* ---------- مؤقت النوم ---------- */
+    private static long sleepUntil = 0;
+    private static final Runnable SLEEP = new Runnable() {
+        @Override public void run() {
+            try {
+                if (exo != null) exo.pause();
+            } catch (Throwable ignored) { }
+            sleepUntil = 0;
+        }
+    };
+
+    static void sleepIn(Context c, long ms) {
+        H.removeCallbacks(SLEEP);
+        if (ms <= 0) { sleepUntil = 0; return; }
+        sleepUntil = System.currentTimeMillis() + ms;
+        H.postDelayed(SLEEP, ms);
+    }
+
+    static long sleepRemaining() {
+        return sleepUntil <= 0 ? 0 : Math.max(0, sleepUntil - System.currentTimeMillis());
+    }
+
     static void stop(Context c) {
         if (exo != null) { exo.stop(); exo.clearMediaItems(); }
         index = -1;
