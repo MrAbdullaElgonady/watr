@@ -1,0 +1,75 @@
+name: Build Watr iOS (unsigned ipa)
+
+# بيتشغّل لوحده أول ما أي حاجة تتpush على فرع ios، أو يدوي.
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: watr-ios
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ios
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build the app (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild -project Watr.xcodeproj -scheme Watr -sdk iphoneos -configuration Release \
+            -derivedDataPath build \
+            MARKETING_VERSION=1.0.31 CURRENT_PROJECT_VERSION=1031 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Watr.app out/Payload/Watr.app
+          cd out && zip -qry Watr-1.0.31.ipa Payload
+          ls -l Watr-1.0.31.ipa
+
+      - name: Check the app is fully offline
+        run: |
+          set -e
+          APP=out/Payload/Watr.app
+          test -f "$APP/ui/index.html"
+          test -f "$APP/ui/app.js"
+          test -f "$APP/ui/style.css"
+          test -f "$APP/ui/fonts/naskh.ttf"
+          test -f "$APP/Watr"
+          if grep -qE 'https?://' "$APP/ui/index.html" "$APP/ui/app.js" "$APP/ui/style.css"; then
+            echo "فيه رابط نت جوه الواجهة"; exit 1
+          fi
+          echo "الواجهة والخطوط والأيقونات جوّه التطبيق ومفيش روابط نت"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watr-ios-1.0.31
+          path: out/Watr-1.0.31.ipa
+          retention-days: 14
+
+      - name: Publish a download link
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-1.0.31
+          name: وتر للآيفون 1.0.31 (غير موقّعة)
+          body: |
+            ملف آيفون غير موقّع. يتركب بـ AltStore أو Sideloadly بحساب Apple مجاني.
+          files: out/Watr-1.0.31.ipa
+          fail_on_unmatched_files: false
