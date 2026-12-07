@@ -92,6 +92,22 @@ final class Playback {
 
     static void seek(Context c, long ms) { exo(c).seekTo(ms); }
 
+    static long position() {
+        try {
+            return exo == null ? 0 : exo.getCurrentPosition();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    static boolean isPlaying() {
+        try {
+            return exo != null && exo.isPlaying();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static void next(Context c) { exo(c).seekToNextMediaItem(); }
 
     static void prev(Context c) { exo(c).seekToPreviousMediaItem(); }
