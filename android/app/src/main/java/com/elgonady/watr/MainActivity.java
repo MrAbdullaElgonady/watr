@@ -1582,7 +1582,7 @@ public class MainActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_SEND);
             i.setType("text/plain");
             i.putExtra(Intent.EXTRA_TEXT,
-                    "تطبيق وتر — مشغل صوت وفيديو عربي\nhttps://github.com/MrAbdullaElgonady/watr/releases/latest");
+                    "تطبيق وتر — مشغل صوت وفيديو عربي\nhttps://elgonady.com/watr/");
             startActivity(Intent.createChooser(i, "مشاركة وتر"));
         } catch (Throwable t) { toast("مش قادر أشارك"); }
     }

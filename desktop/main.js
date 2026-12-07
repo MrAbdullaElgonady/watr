@@ -269,7 +269,7 @@ function menu() {
     {
       label: 'مساعدة', submenu: [
         { label: 'عن وتر', click: () => win && win.webContents.send('app:menu', 'about') },
-        { label: 'صفحة المشروع', click: () => shell.openExternal('https://github.com/MrAbdullaElgonady/watr') }
+        { label: 'صفحة وتر', click: () => shell.openExternal('https://elgonady.com/watr/') }
       ]
     }
   ]);

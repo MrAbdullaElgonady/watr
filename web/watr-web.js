@@ -135,7 +135,7 @@
   }
 
   function info() {
-    return JSON.stringify({ version: '1.0.35', pkg: 'com.elgonady.watrweb', platform: 'web' });
+    return JSON.stringify({ version: '1.0.36', pkg: 'com.elgonady.watrweb', platform: 'web' });
   }
 
   function setPrefs() { /* الواجهة بتحفظ في localStorage بنفسها */ }
