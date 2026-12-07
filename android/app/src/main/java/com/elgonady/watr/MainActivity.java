@@ -141,7 +141,10 @@ public class MainActivity extends Activity {
         }
         try {
             String last = Crash.read(this);
-            if (last != null && !last.trim().isEmpty()) { showCrash(last); return; }
+            if (last != null && !last.trim().isEmpty()) {
+                Crash.note(this, "قفل آخر مرة:\n" + last);
+                Crash.clearCrash(this);
+            }
         } catch (Throwable ignored) { }
         try { askPermissions(); } catch (Throwable ignored) { }
         try { Legacy.importOnce(this); } catch (Throwable ignored) { }
@@ -149,135 +152,46 @@ public class MainActivity extends Activity {
         try { checkUpdate(); } catch (Throwable ignored) { }
     }
 
-    /** لو حصل أي خطأ في الفتح، شاشة عربية بالمشكلة بدل ما التطبيق يقفل. */
+    /** لو حصل أي خطأ في الفتح: رسالة قصيرة وزرار «حاول تاني»، مفيش أي نص تقني للمستخدم. */
     private void showFatal(Throwable t) {
         try {
-            StringWriter sw = new StringWriter();
-            t.printStackTrace(new PrintWriter(sw));
-            String trace = sw.toString();
-            if (trace.length() > 2500) trace = trace.substring(0, 2500);
-
-            ScrollView sc = new ScrollView(this);
+            Crash.save(this, t, Thread.currentThread());
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
-            box.setBackgroundColor(CREAM);
+            box.setGravity(Gravity.CENTER);
+            box.setBackgroundColor(Ui.bg());
             box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-            box.setPadding(dp(20), dp(28), dp(20), dp(20));
+            box.setPadding(dp(28), dp(24), dp(28), dp(24));
 
-            TextView h = new TextView(this);
-            h.setText("حصل خطأ ووتر مش قادر يفتح");
-            h.setTextSize(20);
-            h.setTypeface(Typeface.DEFAULT_BOLD);
-            h.setTextColor(0xFF8A1F1F);
+            TextView h = Ui.label(this, "حصلت مشكلة صغيرة", 22, Ui.text(), true);
+            h.setGravity(Gravity.CENTER);
             box.addView(h);
 
-            TextView hint = new TextView(this);
-            hint.setText("اضغط «انسخ الخطأ» وابعتلي النص. جرّب الزر تحت كمان مرة.");
-            hint.setTextSize(14);
-            hint.setTextColor(GREEN2);
+            TextView hint = Ui.label(this, "جرّب الزرار تحت، ولو حصلت تاني اقفل التطبيق وافتحه.",
+                    15, Ui.sub(), false);
+            hint.setGravity(Gravity.CENTER);
+            hint.setPadding(0, dp(10), 0, dp(22));
             box.addView(hint);
 
-            TextView body = new TextView(this);
-            body.setText(trace);
-            body.setTextSize(11);
-            body.setTextIsSelectable(true);
-            body.setPadding(0, dp(12), 0, dp(12));
-            box.addView(body);
-
-            final String copyText = trace;
-            Button copy = new Button(this);
-            copy.setText("انسخ الخطأ");
-            copy.setAllCaps(false);
-            copy.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    Crash.copy(MainActivity.this, copyText);
-                    toast("اتنسخ");
-                }
-            });
-            box.addView(copy);
-
-            Button retry = new Button(this);
-            retry.setText("حاول تاني");
-            retry.setAllCaps(false);
+            TextView retry = Ui.label(this, "حاول تاني", 16, Color.WHITE, true);
+            retry.setGravity(Gravity.CENTER);
+            retry.setBackground(Ui.round(this, Ui.green2(), 18));
+            retry.setPadding(dp(30), dp(14), dp(30), dp(14));
             retry.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { recreate(); }
             });
             box.addView(retry);
 
-            sc.addView(box);
-            setContentView(sc);
+            setContentView(box);
         } catch (Throwable ignored) { }
     }
 
-    /** شاشة آخر خطأ محفوظ: النص كامل + زرار انسخ + مسح. */
+    /** أي نص خطأ قديم بيتنقل لسجل التشخيص الصامت، ومش بيتعرض للمستخدم. */
     private void showCrash(final String text) {
         try {
-            ScrollView sc = new ScrollView(this);
-            sc.setBackgroundColor(Ui.bg());
-            LinearLayout box = new LinearLayout(this);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-            box.setPadding(dp(16), dp(24), dp(16), dp(20));
-
-            TextView h = Ui.label(this, "حصل خطأ في آخر مرة", 20, Ui.text(), true);
-            box.addView(h);
-
-            TextView hint = Ui.label(this,
-                    "التطبيق قفل من غير ما يقول السبب، وده نص الخطأ. اضغط «انسخ» وابعتهولي وأنا أصلّحه.",
-                    13, Ui.sub(), false);
-            hint.setPadding(0, dp(8), 0, dp(12));
-            box.addView(hint);
-
-            LinearLayout wrapBox = new LinearLayout(this);
-            wrapBox.setOrientation(LinearLayout.VERTICAL);
-            wrapBox.setBackground(Ui.round(this, Ui.card(), 16));
-            wrapBox.setPadding(dp(12), dp(12), dp(12), dp(12));
-            TextView body = Ui.label(this, text, 10.5f, Ui.text(), false);
-            body.setTypeface(Typeface.MONOSPACE);
-            body.setTextIsSelectable(true);
-            wrapBox.addView(body);
-            box.addView(wrapBox, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-            LinearLayout btns = new LinearLayout(this);
-            btns.setOrientation(LinearLayout.HORIZONTAL);
-            btns.setPadding(0, dp(14), 0, 0);
-
-            TextView copy = Ui.label(this, "انسخ الخطأ", 14, Color.WHITE, true);
-            copy.setGravity(Gravity.CENTER);
-            copy.setBackground(Ui.round(this, Ui.green2(), 16));
-            copy.setPadding(dp(18), dp(12), dp(18), dp(12));
-            copy.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    Crash.copy(MainActivity.this, text);
-                    toast("اتنسخ — ابعتهولي");
-                }
-            });
-            btns.addView(copy);
-
-            TextView clear = Ui.label(this, "مسح وابدأ", 14, Ui.green2(), true);
-            clear.setGravity(Gravity.CENTER);
-            clear.setBackground(Ui.round(this, Ui.chip(), 16));
-            clear.setPadding(dp(18), dp(12), dp(18), dp(12));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.rightMargin = dp(10);
-            clear.setLayoutParams(clp);
-            clear.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    Crash.clear(MainActivity.this);
-                    recreate();
-                }
-            });
-            btns.addView(clear);
-
-            box.addView(btns);
-            sc.addView(box);
-            setContentView(sc);
-        } catch (Throwable t) {
-            Crash.clear(this);
-            recreate();
-        }
+            Crash.note(this, "خطأ محفوظ:\n" + text);
+            Crash.clearCrash(this);
+        } catch (Throwable ignored) { }
     }
 
     @Override protected void onResume() {
@@ -1348,16 +1262,6 @@ public class MainActivity extends Activity {
         more.addView(settingsRow("مشاركة التطبيق", "ابعت اللينك لحد", new Runnable() {
             @Override public void run() { shareApp(); }
         }));
-        more.addView(Components.hairline(this));
-        more.addView(settingsRow("آخر خطأ",
-                Crash.read(this).trim().isEmpty() ? "مفيش أخطاء محفوظة" : "في خطأ محفوظ — اضغط للعرض",
-                new Runnable() {
-                    @Override public void run() {
-                        String t = Crash.read(MainActivity.this);
-                        if (t == null || t.trim().isEmpty()) { toast("مفيش أخطاء محفوظة"); return; }
-                        showCrash(t);
-                    }
-                }));
         setBox.addView(more, blockParams());
 
         return sc;
@@ -1870,7 +1774,7 @@ public class MainActivity extends Activity {
     private void vlog(String what, String result) {
         try {
             Lib.Item it = vItem;
-            Crash.note(this, "video " + what + " " + result
+            Log.i("video " + what + " " + result
                     + " — " + (it == null ? "?" : it.title)
                     + " mime=" + (it == null ? "?" : it.mime)
                     + " size=" + (it == null ? 0 : it.size)
@@ -2720,6 +2624,7 @@ public class MainActivity extends Activity {
             i.setAction(MediaService.ACTION_PLAY_LIST);
             MediaService.setPending(q, Math.max(0, idx));
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+            openPlayer();
         }
     }
 
@@ -3562,7 +3467,14 @@ public class MainActivity extends Activity {
             return out;
         }
 
+        /** بيدوّر في الجدول الصح، ولو الرقم مش موجود فيه بيدوّر في التاني — عشان الملف اللي تختاره هو اللي يتشغل. */
         private static Lib.Item one(Context c, long id, boolean video) {
+            Lib.Item it = oneIn(c, id, video);
+            if (it == null) it = oneIn(c, id, !video);
+            return it;
+        }
+
+        private static Lib.Item oneIn(Context c, long id, boolean video) {
             Uri base = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
             Uri uri = ContentUris.withAppendedId(base, id);
             Cursor cur = null;
@@ -3582,7 +3494,10 @@ public class MainActivity extends Activity {
                 it.title = cur.getString(0);
                 String name = cur.getString(1);
                 if (name == null) name = "";
-                it.mime = cur.getString(2) == null ? "" : cur.getString(2);
+                String mm = cur.getString(2) == null ? "" : cur.getString(2);
+                it.mime = mm;
+                if (mm.startsWith("video/")) it.video = true;
+                else if (mm.startsWith("audio/")) it.video = false;
                 it.size = cur.getLong(3);
                 int dot = name.lastIndexOf('.');
                 it.ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : "";
@@ -3603,3 +3518,4 @@ public class MainActivity extends Activity {
         }
     }
 }
+
