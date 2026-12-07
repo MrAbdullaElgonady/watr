@@ -1,0 +1,156 @@
+package com.elgonady.watr;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.exoplayer.ExoPlayer;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * مشغل واحد لكل حاجة (صوت وفيديو) فوق ExoPlayer.
+ * بيفك كل الحاويات اللي ExoPlayer بيعرفها (mp4, mkv, webm, ts, flv, mp3, m4a, flac, ogg, wav…)
+ * وبينادي decoder الجهاز للكودك، ولو الجهاز مش قادر يفك الكودك بيرجّع سبب واضح بالعربي.
+ */
+final class Playback {
+    interface Listener {
+        void onTrack(int index, Lib.Item item);
+        void onState(boolean playing, long pos, long dur);
+        void onError(String message);
+    }
+
+    private static ExoPlayer exo;
+    private static List<Lib.Item> queue = new ArrayList<>();
+    private static int index = -1;
+    private static Listener listener;
+    private static android.content.Context ctxRef;
+    private static final Handler H = new Handler(Looper.getMainLooper());
+    private static final Runnable TICK = new Runnable() {
+        @Override public void run() {
+            if (exo != null && listener != null) {
+                listener.onState(exo.isPlaying(), exo.getCurrentPosition(), Math.max(0, exo.getDuration()));
+            }
+            H.postDelayed(this, 500);
+        }
+    };
+
+    private Playback() { }
+
+    static ExoPlayer exo(Context c) {
+        if (c != null) ctxRef = c.getApplicationContext();
+        if (exo == null) {
+            exo = new ExoPlayer.Builder(c.getApplicationContext()).build();
+            exo.addListener(new androidx.media3.common.Player.Listener() {
+                @Override public void onIsPlayingChanged(boolean playing) { emitState(); }
+                @Override public void onPlaybackStateChanged(int state) { emitState(); }
+                @Override public void onPlayerError(PlaybackException e) { fail(e); }
+                @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                    index = exo.getCurrentMediaItemIndex();
+                    if (listener != null && index >= 0 && index < queue.size()) listener.onTrack(index, queue.get(index));
+                }
+            });
+            H.postDelayed(TICK, 500);
+        }
+        return exo;
+    }
+
+    static void setListener(Listener l) { listener = l; }
+
+    static Lib.Item current() {
+        return (index >= 0 && index < queue.size()) ? queue.get(index) : null;
+    }
+
+    static void setQueue(Context c, List<Lib.Item> items, int start) {
+        queue = new ArrayList<>(items);
+        ExoPlayer p = exo(c);
+        List<MediaItem> mis = new ArrayList<>();
+        for (Lib.Item it : queue) {
+            MediaItem.Builder b = new MediaItem.Builder().setUri(it.uri);
+            if (it.mime != null && it.mime.startsWith("video/")) b.setMimeType(it.mime);
+            mis.add(b.build());
+        }
+        index = Math.max(0, Math.min(start, Math.max(0, mis.size() - 1)));
+        p.setMediaItems(mis, index, 0);
+        p.prepare();
+        p.play();
+        if (listener != null && !queue.isEmpty()) listener.onTrack(index, queue.get(index));
+    }
+
+    static void playPause(Context c) {
+        ExoPlayer p = exo(c);
+        if (p.isPlaying()) p.pause(); else p.play();
+    }
+
+    static void play(Context c) { exo(c).play(); }
+
+    static void pause(Context c) { exo(c).pause(); }
+
+    static void seek(Context c, long ms) { exo(c).seekTo(ms); }
+
+    static void next(Context c) { exo(c).seekToNextMediaItem(); }
+
+    static void prev(Context c) { exo(c).seekToPreviousMediaItem(); }
+
+    static void speed(Context c, float s) {
+        exo(c).setPlaybackParameters(new androidx.media3.common.PlaybackParameters(s));
+    }
+
+    static void stop(Context c) {
+        if (exo != null) { exo.stop(); exo.clearMediaItems(); }
+        index = -1;
+        queue = new ArrayList<>();
+        emitState();
+    }
+
+    /** الشاشة بتتنقل بين تشغيل/إيقاف، والـSurfaceView بيتغذى من نفس المشغل. */
+    static void attachSurface(android.view.SurfaceView v) {
+        if (exo != null) exo.setVideoSurfaceView(v);
+    }
+
+    static void detachSurface() {
+        if (exo != null) exo.clearVideoSurface();
+    }
+
+    private static void emitState() {
+        if (listener != null && exo != null) {
+            listener.onState(exo.isPlaying(), exo.getCurrentPosition(), Math.max(0, exo.getDuration()));
+        }
+    }
+
+    private static void fail(final PlaybackException e) {
+        final Lib.Item it = current();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final String detail = it == null ? "" : Probe.describe(ctxRef, it);
+                final String msg = message(e, detail);
+                H.post(new Runnable() { @Override public void run() {
+                    if (listener != null) listener.onError(msg);
+                }});
+            }
+        }, "watr-probe").start();
+    }
+
+    private static String message(PlaybackException e, String detail) {
+        int code = e.errorCode;
+        boolean codec = code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                || code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                || code == PlaybackException.ERROR_CODE_DECODING_FAILED
+                || code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED;
+        if (codec) {
+            return (detail.isEmpty() ? "الملف ده" : detail) + " — الجهاز ده مش بيدعم الكودك";
+        }
+        if (code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
+                || code == PlaybackException.ERROR_CODE_IO_NO_PERMISSION) {
+            return "مش قادر أقرأ الملف — اتأكد من إذن الملفات";
+        }
+        if (code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
+            return "مش قادر أوصل للملف";
+        }
+        return (detail.isEmpty() ? "الملف ده" : detail) + " — مش قادر يتشغل على الجهاز";
+    }
+}
