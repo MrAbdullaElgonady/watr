@@ -105,7 +105,7 @@ P.prefsSet = function (patch) {
 /* ---- مكتبة الوسائط ---- */
 /* قراءة المكتبة غير متزامنة: الجسر بيرجع فورًا والنتيجة تيجي على onNative */
 let _scanWaiters = [];
-function nativeScan() {
+function nativeScan(deep) {
   return new Promise(function (resolve, reject) {
     const done = function (list, err) { err ? reject(new Error(err)) : resolve(list || []); };
     _scanWaiters.push(done);
@@ -113,7 +113,7 @@ function nativeScan() {
       const i = _scanWaiters.indexOf(done);
       if (i >= 0) { _scanWaiters.splice(i, 1); reject(new Error('انتهت مهلة قراءة المكتبة (45 ثانية)')); }
     }, 45000);
-    try { WatrNative.scanAsync(); } catch (e) {
+    try { WatrNative.scanAsync(!!deep); } catch (e) {
       const i = _scanWaiters.indexOf(done); if (i >= 0) _scanWaiters.splice(i, 1); reject(e);
     }
   });
@@ -137,9 +137,9 @@ window.addEventListener('unhandledrejection', function (ev) {
   const r = ev.reason; fatalBar('خطأ: ' + ((r && r.message) || r || 'غير معروف'));
 });
 
-P.scan = function () {
+P.scan = function (deep) {
   try {
-    if (IS_NATIVE) return nativeScan();
+    if (IS_NATIVE) return nativeScan(deep);
     if (IS_DESK) return window.watrDesktop.scan().then(r => JSON.parse(r));
   } catch (e) { S.bootError = String(e && e.message || e); }
   return demoScan();
@@ -178,6 +178,10 @@ P.info = function () {
     if (IS_DESK) return JSON.parse(window.watrDesktop.info ? window.watrDesktop.info() : '{}');
   } catch (e) { }
   return { version: '1.0', pkg: 'com.elgonady.watr', platform: P.kind };
+};
+P.diag = function () {
+  try { if (IS_NATIVE) return JSON.parse(WatrNative.diag() || '{}'); } catch (e) { return { error: String(e) }; }
+  return { web: true };
 };
 P.permState = function () {
   try { if (IS_NATIVE) return JSON.parse(WatrNative.permState() || '{}'); } catch (e) { }
@@ -468,6 +472,7 @@ function render() {
   else if (S.screen === 'playlist') html = playlistHTML();
   else if (S.screen === 'search') html = searchHTML();
   else if (S.screen === 'settings') html = settingsHTML();
+  else if (S.screen === 'diag') html = diagHTML();
   else if (S.screen === 'queue') html = queueHTML();
   box.innerHTML = html;
   els('.nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === (S.screen === 'library' ? 'library' : S.tab)));
@@ -520,7 +525,10 @@ function homeHTML() {
 }
 
 function libraryHTML() {
-  const list = currentList();
+  const all = currentList();
+  const pageSize = 60;
+  const page = S.page || 1;
+  const list = all.length > pageSize * page ? all.slice(0, pageSize * page) : all;
   let html = '<div class="view">';
   html += '<div class="seg">' +
     '<button class="' + (S.media === 'audio' ? 'on' : '') + '" data-act="mediatab" data-v="audio">صوت</button>' +
@@ -530,6 +538,7 @@ function libraryHTML() {
     '<button data-act="sortmenu">' + icon('sort', 'sm') + ' ترتيب</button>' +
     '<button data-act="viewtoggle">' + icon(S.view === 'rows' ? 'grid' : 'rows', 'sm') + '</button>' +
     '<button data-act="screenmenu">' + icon('more', 'sm') + '</button></div>';
+  if (all.length > list.length) html += '<button class="btn ghost" data-act="more" style="margin:8px auto">' + 'عرض المزيد (' + num(all.length - list.length) + ')</button>';
   if (S.folder) {
     html += '<div class="crumbs"><button data-act="folderup">' + icon('back', 'sm') + ' رجوع</button> <span>/</span> <span>' + esc(S.folder) + '</span></div>';
   }
@@ -675,6 +684,7 @@ function settingsHTML() {
   html += row('sort', 'الترتيب الافتراضي', '', { name: 'الاسم', date: 'التاريخ', dur: 'المدة', size: 'الحجم', artist: 'الفنان' }[S.sort] || 'الاسم', 'sortmenu');
   html += '</div>';
   html += '<div class="gh setgroup">الأذونات</div><div class="setgroup">';
+  html += row('info', 'تشخيص الجهاز', 'أذونات، عدّادات، حفظ، آخر الأخطاء', '', 'diag');
   html += row('shield', 'قراءة الصوت والفيديو', perm.media ? 'مسموح' : 'مرفوض — اضغط للسماح', perm.media ? '✓' : '!', 'perm', 'data-what="media"');
   html += row('info', 'الإشعارات', perm.notif ? 'مسموح' : 'مرفوض', perm.notif ? '✓' : '!', 'perm', 'data-what="notif"');
   html += row('folder', 'الوصول لكل الملفات', perm.allFiles ? 'مسموح' : 'مقفول — يفتح إعدادات النظام', perm.allFiles ? '✓' : '!', 'perm', 'data-what="all"');
@@ -1263,8 +1273,10 @@ document.addEventListener('click', ev => {
       else P.openSystemSettings('all');
       break;
     }
-    case 'rescan': rescan(); break;
+    case 'rescan': rescan(true); break;
     case 'grantmedia': P.openSystemSettings('media'); break;
+    case 'diag': S.screen = 'diag'; render(); break;
+    case 'more': S.page = (S.page || 1) + 1; render(); break;
     case 'pickfolder': P.pickFolder(); break;
     case 'browse': S.crumbs = [{ name: 'التخزين', path: '' }]; S.screen = 'folder'; render(); break;
     case 'dir': S.crumbs = S.crumbs.concat([{ name: d.name, path: d.path }]); render(); el('#screens').scrollTop = 0; break;
@@ -1335,14 +1347,18 @@ function applyTheme() {
   const m = el('meta[name=theme-color]');
   if (m) m.setAttribute('content', dark ? '#16251A' : '#2F4A24');
 }
-function rescan() {
-  toast('بندوّر على الملفات…');
-  Promise.resolve(P.scan()).then(function (list) {
+function rescan(deep) {
+  var first = !S.items.length;
+  if (first) toast('بندوّر على الملفات…');
+  Promise.resolve(P.scan(deep)).then(function (list) {
     const items = Array.isArray(list) ? list : [];
+    if (!items.length && S.items.length) { toast('القراءة ما جابتش ملفات جديدة'); return; }
     S.items = items;
     S.byId = new Map();
     items.forEach(function (i) { S.byId.set(i.id, i); });
+    S.page = 1;
     S.bootError = ''; S.ready = true;
+    try { P.prefsSet({ cache: items.slice(0, 600) }); } catch (e) { }
     render();
     toast(items.length ? num(items.length) + ' ملف في المكتبة'
       : (permMissing() ? 'محتاج إذن الملفات عشان نلاقي مقاطعك' : 'مفيش ملفات — اختار مجلد أو اسمح بالوصول للملفات'));
@@ -1386,15 +1402,63 @@ function handleBack() {
   return false;
 }
 
+function diagHTML() {
+  var d = {};
+  try { d = P.diag() || {}; } catch (e) { d = { error: String(e) }; }
+  function yn(v) { return v ? '✅' : '❌'; }
+  var perms = d.perms || {}, counts = d.counts || {}, store = d.store || {}, prefs = d.prefs || {};
+  var lines = [];
+  lines.push('الجهاز: ' + (d.device || '?') + ' — أندرويد ' + (d.sdk || '?'));
+  lines.push('النسخة: ' + (d.version || '?') + ' (' + (d.code || '?') + ')');
+  lines.push('');
+  lines.push('الأذونات:');
+  lines.push('  صوت: ' + yn(perms.mediaAudio) + '   فيديو: ' + yn(perms.mediaVideo));
+  lines.push('  تخزين عادي: ' + yn(perms.readStorage) + '   كل الملفات: ' + yn(perms.allFiles));
+  lines.push('  إشعارات: ' + yn(perms.notifications));
+  lines.push('');
+  lines.push('المكتبة:');
+  lines.push('  من MediaStore — صوت: ' + (counts.audio || 0) + '، فيديو: ' + (counts.video || 0));
+  lines.push('  من المشي على المجلدات: ' + (counts.walked || 0));
+  if (counts.error) lines.push('  خطأ القراءة: ' + counts.error);
+  lines.push('');
+  lines.push('التخزين:');
+  lines.push('  ' + (store.root || '?') + ' — عدد العناصر: ' + (store.entries === -1 ? 'ممنوع' : store.entries));
+  lines.push('');
+  lines.push('الحفظ:');
+  lines.push('  الكتابة: ' + yn(prefs.writeOk) + '   الملف: ' + (prefs.file || '?'));
+  lines.push('  حجم المحفوظ: ' + (prefs.bytes || 0) + ' حرف، قوائم: ' + (prefs.playlists || 0) + '، آخر: ' + (prefs.recent || 0) + '، مواضع: ' + (prefs.resume || 0));
+  lines.push('');
+  var errs = d.errors || [];
+  lines.push('آخر الأخطاء (' + errs.length + '):');
+  if (!errs.length) lines.push('  مفيش');
+  for (var i = 0; i < errs.length; i++) lines.push('  ' + errs[i]);
+  if (d.fatal) lines.push('خطأ عام: ' + d.fatal);
+  return '<div class="view"><h2>تشخيص الجهاز</h2>' +
+    '<pre class="diag">' + esc(lines.join('\n')) + '</pre>' +
+    '<div class="row" style="gap:8px;margin-top:12px">' +
+    '<button class="btn primary" data-act="diag">تحديث</button>' +
+    '<button class="btn ghost" data-act="rescan">أعد قراءة المكتبة</button>' +
+    '</div></div>';
+}
+
 function boot() {
+  try { S.prefs = P.prefsAll() || {}; } catch (e) { S.prefs = {}; }
   loadLocal();
+  try {
+    const cache = S.prefs.cache;
+    if (Array.isArray(cache) && cache.length) {
+      S.items = cache;
+      S.byId = new Map();
+      cache.forEach(function (i) { S.byId.set(i.id, i); });
+    }
+  } catch (e) { }
   applyTheme();
   if (window.matchMedia) {
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (S.theme === 'auto') applyTheme(); });
   }
   els('.nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
   render();
-  rescan();
+  setTimeout(function () { rescan(false); }, 700);
   try { if (IS_NATIVE) { const p = WatrNative.pendingIntent(); if (p) { const o = JSON.parse(p); if (o.uri) openIntent(o.uri, o.mime); } } } catch (e) { }
 }
 document.addEventListener('DOMContentLoaded', boot);
