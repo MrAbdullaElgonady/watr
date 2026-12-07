@@ -7,5 +7,9 @@ contextBridge.exposeInMainWorld('watrDesktop', {
   pickFolder: () => ipcRenderer.invoke('media:pick'),
   setPrefs: (json) => ipcRenderer.invoke('prefs:set', json),
   info: () => ipcRenderer.invoke('app:info'),
-  onMenu: (cb) => ipcRenderer.on('app:menu', (_e, what) => cb(what))
+  onMenu: (cb) => ipcRenderer.on('app:menu', (_e, what) => cb(what)),
+  updCheck: () => ipcRenderer.invoke('update:check'),
+  updDownload: () => ipcRenderer.invoke('update:download'),
+  updInstall: () => ipcRenderer.invoke('update:install'),
+  onUpdate: (cb) => ipcRenderer.on('app:update', (_e, evt) => cb(evt))
 });

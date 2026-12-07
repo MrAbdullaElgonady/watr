@@ -98,6 +98,97 @@ function walk(dir, depth, out) {
   }
 }
 
+// ---------------- التحديث من جوه التطبيق ----------------
+const UPDATE_REPO = 'MrAbdullaElgonady/watr';
+let updateInfo = null;
+let updateFile = null;
+
+function sendUpdate(evt) {
+  try { if (win && win.webContents) win.webContents.send('app:update', evt); } catch (e) { }
+}
+
+function verParts(v) {
+  return String(v || '').replace(/^v/, '').split('.').map(function (n) { return parseInt(n, 10) || 0; });
+}
+
+function isNewer(candidate, current) {
+  const a = verParts(candidate);
+  const b = verParts(current);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x > y) return true;
+    if (x < y) return false;
+  }
+  return false;
+}
+
+async function checkUpdate() {
+  try {
+    const res = await net.fetch('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest', {
+      headers: { 'User-Agent': 'Watr', 'Accept': 'application/vnd.github+json' }
+    });
+    if (!res.ok) { sendUpdate({ type: 'upd', none: true }); return; }
+    const rel = await res.json();
+    const tag = rel.tag_name || '';
+    if (!isNewer(tag, app.getVersion())) { sendUpdate({ type: 'upd', none: true }); return; }
+    const asset = (rel.assets || []).find(function (a) { return /^Watr-Setup-.*\.exe$/i.test(a.name); });
+    if (!asset) { sendUpdate({ type: 'upd', none: true }); return; }
+    updateInfo = { tag: tag, url: asset.browser_download_url, size: asset.size, notes: String(rel.body || '').slice(0, 400) };
+    sendUpdate({ type: 'upd', tag: tag, notes: updateInfo.notes, size: updateInfo.size });
+  } catch (e) {
+    logLine('update check: ' + e);
+    sendUpdate({ type: 'upd', none: true });
+  }
+}
+
+async function downloadUpdate() {
+  try {
+    if (!updateInfo) await checkUpdate();
+    if (!updateInfo) return;
+    const dir = path.join(app.getPath('userData'), 'updates');
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, 'Watr-Setup-' + updateInfo.tag.replace(/^v/, '') + '.exe');
+    const res = await net.fetch(updateInfo.url);
+    if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+    const total = Number(res.headers.get('content-length')) || updateInfo.size || 0;
+    const chunks = [];
+    let got = 0;
+    let lastPct = -1;
+    const reader = res.body.getReader();
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      chunks.push(Buffer.from(step.value));
+      got += step.value.length;
+      const pct = total ? Math.round(got * 100 / total) : 0;
+      if (pct !== lastPct) { lastPct = pct; sendUpdate({ type: 'updProgress', pct: pct }); }
+    }
+    fs.writeFileSync(dest, Buffer.concat(chunks));
+    updateFile = dest;
+    sendUpdate({ type: 'updDone' });
+  } catch (e) {
+    logLine('update download: ' + e);
+    sendUpdate({ type: 'updError', msg: 'التنزيل وقف' });
+  }
+}
+
+function installUpdate() {
+  try {
+    if (!updateFile || !fs.existsSync(updateFile)) { sendUpdate({ type: 'updError', msg: 'ملف التحديث مش موجود' }); return; }
+    require('child_process').spawn(updateFile, [], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(function () { app.quit(); }, 500);
+  } catch (e) {
+    logLine('update install: ' + e);
+    sendUpdate({ type: 'updError', msg: 'مش قادر أشغّل المثبّت' });
+  }
+}
+
+ipcMain.handle('update:check', function () { checkUpdate(); return true; });
+ipcMain.handle('update:download', function () { downloadUpdate(); return true; });
+ipcMain.handle('update:install', function () { installUpdate(); return true; });
+
 ipcMain.handle('media:scan', async () => {
   const out = [];
   for (const r of roots()) {
@@ -215,7 +306,7 @@ app.whenReady().then(() => {
       const type = mimeOf(p);
       const total = st.size;
       if (req.method === 'HEAD') {
-        return new Response(null, { status: 200, headers: { 'Content-Type': type, 'Content-Length': String(total), 'Accept-Ranges': 'bytes' } });
+        return new Response(null, { status: 200, headers: { 'Content-Type': type, 'Content-Length': String(total), 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' } });
       }
       const range = req.headers.get('range');
       const m = range ? /bytes=(\d*)-(\d*)/.exec(range) : null;
@@ -231,13 +322,14 @@ app.whenReady().then(() => {
             'Content-Type': type,
             'Content-Length': String(end - start + 1),
             'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
-            'Accept-Ranges': 'bytes'
+            'Accept-Ranges': 'bytes',
+            'Access-Control-Allow-Origin': '*'
           }
         });
       }
       return new Response(Readable.toWeb(fs.createReadStream(p)), {
         status: 200,
-        headers: { 'Content-Type': type, 'Content-Length': String(total), 'Accept-Ranges': 'bytes' }
+        headers: { 'Content-Type': type, 'Content-Length': String(total), 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' }
       });
     } catch (e) {
       logLine('watr:// ' + req.url + ': ' + e);

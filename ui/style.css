@@ -353,3 +353,11 @@ body[dir=ltr] #toast { transform: translateX(-50%) translateY(8px); }
 .fatal{position:fixed;left:8px;right:8px;top:8px;z-index:9999;background:#8a1f1f;color:#fff;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.5;direction:rtl;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 
 .diag{white-space:pre-wrap;direction:ltr;text-align:left;font-family:ui-monospace,monospace;font-size:12px;line-height:1.7;background:var(--card);border-radius:14px;padding:12px;overflow-x:auto}
+
+/* غلاف بمصغرة حقيقية بدل الحرف */
+.art.hasimg {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.art.hasimg .mono { display: none; }
