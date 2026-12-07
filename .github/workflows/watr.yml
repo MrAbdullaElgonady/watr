@@ -38,6 +38,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - name: Read the version from VERSION
+        run: echo "VERSION_NAME=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - name: Install Android build-tools
@@ -57,7 +59,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
-          VERSION_CODE=$((1000 + ${{ github.run_number }})) VERSION_NAME=1.0.${{ github.run_number }} ./build.sh
+          VERSION_CODE=$((1000 + ${{ github.run_number }})) VERSION_NAME="$VERSION_NAME" ./build.sh
       - uses: actions/upload-artifact@v4
         with: { name: watr-apk, path: android/out/Watr.apk, retention-days: 3 }
 
@@ -68,6 +70,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - name: Read the version from VERSION
+        shell: bash
+        run: echo "VERSION_NAME=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: Copy the shared UI into the desktop shell
@@ -86,6 +91,12 @@ jobs:
     needs: [android, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Read the version from VERSION
+        id: v
+        run: echo "name=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with: { path: dist }
       - name: Collect files
@@ -96,8 +107,8 @@ jobs:
           ls -l out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: وتر 1.0.${{ github.run_number }}
+          tag_name: v${{ steps.v.outputs.name }}
+          name: وتر ${{ steps.v.outputs.name }}
           body: |
             نسخة جديدة من وتر: أندرويد + ويندوز.
 
