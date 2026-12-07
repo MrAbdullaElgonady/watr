@@ -140,7 +140,8 @@ final class Lib {
                 MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.DATE_ADDED,
                 MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.DATA
+                MediaStore.MediaColumns.DATA,
+                video ? MediaStore.Video.Media.DURATION : MediaStore.Audio.Media.DURATION
         };
         Cursor cur = null;
         try {
@@ -155,6 +156,7 @@ final class Lib {
             int iAdded = cur.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED);
             int iName = cur.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
             int iData = cur.getColumnIndex(MediaStore.MediaColumns.DATA);
+            int iDur = cur.getColumnIndex(video ? MediaStore.Video.Media.DURATION : MediaStore.Audio.Media.DURATION);
             while (cur.moveToNext()) {
                 Item it = new Item();
                 it.video = video;
@@ -163,6 +165,7 @@ final class Lib {
                 it.mime = cur.getString(iMime) == null ? "" : cur.getString(iMime);
                 it.size = cur.getLong(iSize);
                 it.added = cur.getLong(iAdded);
+                it.dur = iDur >= 0 ? cur.getLong(iDur) : 0;
                 String name = cur.getString(iName);
                 if (name == null) name = "";
                 int dot = name.lastIndexOf('.');

@@ -11,6 +11,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -83,6 +84,76 @@ final class Ui {
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         return t;
+    }
+
+    /** غلاف المقطع: صورة حقيقية لو موجودة، وإلا التدرّج بأول حرف — وشارة تشغيل لو فيديو. */
+    static View coverFor(Context c, Lib.Item it, int sizeDp) {
+        FrameLayout f = new FrameLayout(c);
+        f.setBackground(coverBg(c));
+        TextView t = label(c, it == null ? "♪" : letter(it.title), sizeDp * 0.34f, gold(), true);
+        t.setGravity(Gravity.CENTER);
+        f.addView(t, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        ImageView img = new ImageView(c);
+        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        img.setVisibility(View.INVISIBLE);
+        f.addView(img, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        Thumb.into(c, it, img);
+
+        if (it != null && it.video) {
+            TextView badge = label(c, "▶", Math.max(9f, sizeDp * 0.13f), Color.WHITE, true);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(round(c, 0xCC1E2A1B, 40));
+            int bs = Math.max(18, (int) (sizeDp * 0.30f));
+            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
+                    dp(c, bs), dp(c, bs), Gravity.BOTTOM | Gravity.START);
+            bp.setMargins(dp(c, 5), 0, 0, dp(c, 5));
+            f.addView(badge, bp);
+        }
+        f.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
+        return f;
+    }
+
+    static void shadow(Context c, View v, float dpv) {
+        try { v.setElevation(dp(c, dpv)); } catch (Throwable ignored) { }
+    }
+
+    /** شاشة فاضية مفهومة: شكل + عنوان + سطر + زرار. */
+    static View empty(Context c, String title, String sub, String btn, View.OnClickListener l) {
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(c, 24), dp(c, 36), dp(c, 24), dp(c, 36));
+
+        FrameLayout art = new FrameLayout(c);
+        art.setBackground(coverBg(c));
+        TextView g = label(c, "♪", 30, gold(), true);
+        g.setGravity(Gravity.CENTER);
+        art.addView(g, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(c, 84), dp(c, 84));
+        ap.bottomMargin = dp(c, 14);
+        box.addView(art, ap);
+
+        TextView t = label(c, title, 17, text(), true);
+        t.setGravity(Gravity.CENTER);
+        TextView sb = label(c, sub, 13, sub(), false);
+        sb.setGravity(Gravity.CENTER);
+        sb.setPadding(0, dp(c, 6), 0, dp(c, 14));
+        box.addView(t);
+        box.addView(sb);
+
+        if (btn != null) {
+            TextView b = label(c, btn, 14, Color.WHITE, true);
+            b.setGravity(Gravity.CENTER);
+            b.setBackground(round(c, green2(), 16));
+            b.setPadding(dp(c, 22), dp(c, 12), dp(c, 22), dp(c, 12));
+            b.setOnClickListener(l);
+            box.addView(b);
+        }
+        return box;
     }
 
     /** أيقونات مرسومة بالكود (مفيش صور ولا خطوط). */

@@ -22,5 +22,11 @@ for a in media3-exoplayer media3-common media3-container media3-datasource media
 done
 get "$G/androidx/annotation/annotation-jvm/1.7.1/annotation-jvm-1.7.1.jar" libs/annotation.jar
 get "$C/com/google/guava/guava/32.1.3-android/guava-32.1.3-android.jar" libs/guava.jar
+# تبعيات ناقصة كانت بتخلي المشغل يقفل عند التشغيل (NoClassDefFoundError)
+get "$C/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar" libs/failureaccess.jar
+# ملاحظة: androidx.collection.CircularIntArray (اللي media3 بيستخدمها في فك الترميز)
+# مكتوبة بنفسنا في app/src/main/java/androidx/collection/CircularIntArray.java
+# عشان مانسحبش Kotlin stdlib كلها جوه الـAPK.
+
 echo "libs: $(ls libs | tr '\n' ' ')"
 echo "res entries: $(ls libs-res | wc -l)"
