@@ -128,6 +128,13 @@ final class Playback {
 
     static void play(Context c) { exo(c).play(); }
 
+    /** يوقف الصوت الجاري (لو فيه) من غير ما يبدأ مشغل جديد. */
+    static void pauseIfAny() {
+        try {
+            if (exo != null && exo.isPlaying()) exo.pause();
+        } catch (Throwable ignored) { }
+    }
+
     static void pause(Context c) { exo(c).pause(); }
 
     static void seek(Context c, long ms) { exo(c).seekTo(ms); }
