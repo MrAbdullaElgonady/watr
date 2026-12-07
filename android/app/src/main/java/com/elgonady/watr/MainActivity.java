@@ -73,6 +73,16 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "WatrNative");
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return false; }
+
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
+                try {
+                    if (r != null && r.isForMainFrame()) showLoadError(e == null ? "" : String.valueOf(e.getDescription()));
+                } catch (Throwable t) { Log.w("onerr: " + t); }
+            }
+
+            @Override public void onReceivedError(WebView v, int code, String desc, String failingUrl) {
+                showLoadError(desc == null ? ("code " + code) : desc);
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onConsoleMessage(ConsoleMessage m) {
@@ -125,6 +135,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** لو الواجهة نفسها ما حملتش، نعرض السبب بدل شاشة فاضية. */
+    private void showLoadError(final String why) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    String base = server == null ? "\u0645\u0634 \u0634\u063a\u0627\u0644" : server.base();
+                    String html = "<html dir=rtl><head><meta name=viewport content='width=device-width,initial-scale=1'></head>"
+                            + "<body style='font-family:sans-serif;padding:24px;background:#F3F6EC;color:#2F4A24;line-height:1.7'>"
+                            + "<h2 style='margin:0 0 12px'>\u0627\u0644\u0648\u0627\u062c\u0647\u0629 \u0645\u0634 \u062d\u0645\u0644\u062a</h2>"
+                            + "<p style='color:#8a1f1f'>" + why + "</p>"
+                            + "<p style='font-size:13px;color:#4F6F3A'>\u0627\u0644\u0633\u064a\u0631\u0641\u0631 \u0627\u0644\u0645\u062d\u0644\u064a: " + base + "</p>"
+                            + "</body></html>";
+                    web.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+                } catch (Throwable t) { Log.w("showLoadError: " + t); }
+            }
+        });
+    }
+
     private void askPermissions() {
         try {
             List<String> need = new ArrayList<>();
@@ -171,6 +199,30 @@ public class MainActivity extends Activity {
 
     /* ---------------- الجسر بين الويب وأندرويد ---------------- */
     public class Bridge {
+
+        /** قراءة المكتبة في الخلفية عشان واجهة الويب ما تتجمّدش. */
+        @JavascriptInterface public void scanAsync() {
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    String list = "[]";
+                    String err = null;
+                    try {
+                        list = Library.scan(MainActivity.this).toString();
+                    } catch (Throwable t) {
+                        err = String.valueOf(t);
+                        Log.w("scanAsync: " + t);
+                    }
+                    try {
+                        JSONObject o = new JSONObject();
+                        o.put("type", "scan");
+                        try { o.put("list", new JSONArray(list)); }
+                        catch (Throwable t) { o.put("list", new JSONArray()); }
+                        if (err != null) o.put("error", err);
+                        emit(o.toString());
+                    } catch (Throwable t) { Log.w("scanAsync emit: " + t); }
+                }
+            }, "watr-scan").start();
+        }
 
         @JavascriptInterface public String scan() {
             try { return Library.scan(MainActivity.this).toString(); } catch (Throwable t) { Log.w("scan: " + t); return "[]"; }
