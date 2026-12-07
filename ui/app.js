@@ -122,7 +122,7 @@ function flushScan(list, err) {
   const ws = _scanWaiters.slice(); _scanWaiters.length = 0;
   ws.forEach(function (fn) { try { fn(list, err); } catch (e) { } });
 }
-function permMissing() { try { const p = P.perm(); return !!p && p.media === false; } catch (e) { return false; } }
+function permMissing() { try { const p = P.permState(); return !!p && p.media === false; } catch (e) { return false; } }
 function fatalBar(msg) {
   try {
     let b = document.getElementById('fatal');
@@ -1264,7 +1264,7 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'rescan': rescan(); break;
-    case 'grantmedia': P.openSettings('media'); break;
+    case 'grantmedia': P.openSystemSettings('media'); break;
     case 'pickfolder': P.pickFolder(); break;
     case 'browse': S.crumbs = [{ name: 'التخزين', path: '' }]; S.screen = 'folder'; render(); break;
     case 'dir': S.crumbs = S.crumbs.concat([{ name: d.name, path: d.path }]); render(); el('#screens').scrollTop = 0; break;
