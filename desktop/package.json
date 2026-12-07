@@ -6,20 +6,58 @@
   "author": "Abdullah Elgonady",
   "license": "UNLICENSED",
   "private": true,
-  "scripts": { "start": "electron .", "dist": "electron-builder --win nsis portable --x64" },
-  "devDependencies": { "electron": "^32.2.0", "electron-builder": "^25.1.8" },
+  "scripts": {
+    "start": "electron .",
+    "predist": "node set-version.js",
+    "dist": "electron-builder --win nsis portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^32.2.0",
+    "electron-builder": "^25.1.8"
+  },
   "build": {
     "appId": "com.elgonady.watrdesktop",
     "productName": "Watr",
     "asar": false,
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "ui/**", "README-desktop.md"],
-    "win": { "target": [ { "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] } ], "icon": "build/icon.ico" },
-    "nsis": {
-      "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true, "createStartMenuShortcut": true, "shortcutName": "وتر",
-      "artifactName": "Watr-Setup-${version}.exe", "uninstallDisplayName": "وتر"
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
     },
-    "portable": { "artifactName": "Watr-Portable-${version}.exe" }
+    "files": [
+      "main.js",
+      "preload.js",
+      "ui/**",
+      "README-desktop.md"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "وتر",
+      "artifactName": "Watr-Setup-${version}.exe",
+      "uninstallDisplayName": "وتر"
+    },
+    "portable": {
+      "artifactName": "Watr-Portable-${version}.exe"
+    }
   }
 }
