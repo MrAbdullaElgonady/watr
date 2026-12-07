@@ -4,690 +4,459 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
-import android.net.Uri;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.MediaStore;
-import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.WindowManager;
-import android.webkit.ConsoleMessage;
-import android.webkit.JavascriptInterface;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.ScrollView;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.content.pm.PackageInfo;
-import android.os.Handler;
-import android.os.Looper;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.Locale;
-import java.util.TimeZone;
 
-/** الشاشة الوحيدة: WebView على السيرفر المحلي + جسر للصوت والملفات. */
+/** وتر الأصلي — الرئيسية: بحث + مكتبة + كارت التحديث. */
 public class MainActivity extends Activity {
 
-    static MainActivity inst;
-    private WebView web;
-    private MediaServer server;
-    private String pendingUri, pendingMime;
+    static final int GREEN = 0xFF2F4A24;
+    static final int GREEN2 = 0xFF4F6F3A;
+    static final int CREAM = 0xFFF3F6EC;
+    static final int CARD = 0xFFE6EDD8;
+    static final int GOLD = 0xFFE8D9A8;
+
+    private final List<Lib.Item> all = new ArrayList<>();
+    private final List<Lib.Item> shown = new ArrayList<>();
+    private Adapter adapter;
+    private ListView list;
+    private TextView empty;
+    private TextView sub;
+    private EditText search;
+    private LinearLayout banner;
+    private android.widget.FrameLayout wrap;
+    private View videoBox;
+    private android.view.SurfaceView surface;
+    private android.widget.SeekBar vbar;
+    private Button vtoggle;
+    private boolean dragging;
+    private long vdur;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        inst = this;
-        requestWindowFeature(Window.FEATURE_NO_TITLE);
-        getWindow().setStatusBarColor(0xFF2F4A24);
-        getWindow().setNavigationBarColor(0xFFF3F6EC);
-        if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        try {
+            buildUi();
+        } catch (Throwable t) {
+            showFatal(t);
+            return;
         }
-
-        server = new MediaServer(this);
-        server.start();
-
-        try { startService(new Intent(this, MediaService.class)); } catch (Throwable t) { Log.w("svc: " + t); }
-
-        web = new WebView(this);
-        setContentView(web);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(true);
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
-        s.setSupportZoom(false);
-        s.setBuiltInZoomControls(false);
-        s.setTextZoom(100);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(false);
-        web.setBackgroundColor(0xFFF3F6EC);
-        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        web.addJavascriptInterface(new Bridge(), "WatrNative");
-        web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return false; }
-
-            @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
-                try {
-                    if (r != null && r.isForMainFrame()) showLoadError(e == null ? "" : String.valueOf(e.getDescription()));
-                } catch (Throwable t) { Log.w("onerr: " + t); }
-            }
-
-            @Override public void onReceivedError(WebView v, int code, String desc, String failingUrl) {
-                showLoadError(desc == null ? ("code " + code) : desc);
-            }
-        });
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onConsoleMessage(ConsoleMessage m) {
-                Log.i("js: " + m.message() + " @" + m.lineNumber());
-                return true;
-            }
-        });
-
-        handleIntent(getIntent());
-        web.loadUrl(server.base() + "/ui/index.html");
-        askPermissions();
+        try { askPermissions(); } catch (Throwable ignored) { }
+        try { Legacy.importOnce(this); } catch (Throwable ignored) { }
+        try { loadLibrary(); } catch (Throwable t) { showFatal(t); }
+        try { checkUpdate(); } catch (Throwable ignored) { }
     }
 
-    private void handleIntent(Intent it) {
-        if (it == null) return;
+    /** لو حصل أي خطأ في الفتح، شاشة عربية بالمشكلة بدل ما التطبيق يقفل. */
+    private void showFatal(Throwable t) {
         try {
-            Uri u = it.getData();
-            if (u == null && it.getClipData() != null && it.getClipData().getItemCount() > 0) {
-                u = it.getClipData().getItemAt(0).getUri();
-            }
-            if (u != null) {
-                pendingUri = u.toString();
-                pendingMime = it.getType() == null ? "" : it.getType();
-            }
-        } catch (Throwable t) { Log.w("intent: " + t); }
-    }
+            StringWriter sw = new StringWriter();
+            t.printStackTrace(new PrintWriter(sw));
+            String trace = sw.toString();
+            if (trace.length() > 2500) trace = trace.substring(0, 2500);
 
-    @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        handleIntent(intent);
-        if (pendingUri != null) {
-            try {
-                JSONObject o = new JSONObject();
-                o.put("type", "intent");
-                o.put("uri", pendingUri);
-                o.put("mime", pendingMime == null ? "" : pendingMime);
-                emit(o.toString());
-            } catch (Throwable ignored) { }
-        }
-    }
+            ScrollView sc = new ScrollView(this);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setBackgroundColor(CREAM);
+            box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            box.setPadding(dp(20), dp(28), dp(20), dp(20));
 
-    /** إرسال حدث لواجهة الويب. */
-    void emit(final String json) {
-        runOnUiThread(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (web != null) web.evaluateJavascript("window.WatrUI&&WatrUI.onNative(" + JSONObject.quote(json) + ")", null);
-                } catch (Throwable ignored) { }
-            }
-        });
-    }
+            TextView h = new TextView(this);
+            h.setText("حصل خطأ ووتر مش قادر يفتح");
+            h.setTextSize(20);
+            h.setTypeface(Typeface.DEFAULT_BOLD);
+            h.setTextColor(0xFF8A1F1F);
+            box.addView(h);
 
-    /** لو الواجهة نفسها ما حملتش، نعرض السبب بدل شاشة فاضية. */
-    private void showLoadError(final String why) {
-        runOnUiThread(new Runnable() {
-            @Override public void run() {
-                try {
-                    String base = server == null ? "\u0645\u0634 \u0634\u063a\u0627\u0644" : server.base();
-                    String html = "<html dir=rtl><head><meta name=viewport content='width=device-width,initial-scale=1'></head>"
-                            + "<body style='font-family:sans-serif;padding:24px;background:#F3F6EC;color:#2F4A24;line-height:1.7'>"
-                            + "<h2 style='margin:0 0 12px'>\u0627\u0644\u0648\u0627\u062c\u0647\u0629 \u0645\u0634 \u062d\u0645\u0644\u062a</h2>"
-                            + "<p style='color:#8a1f1f'>" + why + "</p>"
-                            + "<p style='font-size:13px;color:#4F6F3A'>\u0627\u0644\u0633\u064a\u0631\u0641\u0631 \u0627\u0644\u0645\u062d\u0644\u064a: " + base + "</p>"
-                            + "</body></html>";
-                    web.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
-                } catch (Throwable t) { Log.w("showLoadError: " + t); }
-            }
-        });
-    }
+            TextView hint = new TextView(this);
+            hint.setText("ابعت الصورة دي وأنا أصلّحه. جرّب الزر تحت كمان مرة.");
+            hint.setTextSize(14);
+            hint.setTextColor(GREEN2);
+            box.addView(hint);
 
-    private void askPermissions() {
-        try {
-            List<String> need = new ArrayList<>();
-            if (Build.VERSION.SDK_INT >= 33) {
-                if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_MEDIA_AUDIO);
-                if (checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_MEDIA_VIDEO);
-                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS);
-            } else {
-                if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
-            }
-            if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 71);
-        } catch (Throwable t) { Log.w("perm: " + t); }
-    }
+            TextView body = new TextView(this);
+            body.setText(trace);
+            body.setTextSize(11);
+            body.setTextIsSelectable(true);
+            body.setPadding(0, dp(12), 0, dp(12));
+            box.addView(body);
 
-    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
-        super.onRequestPermissionsResult(code, perms, res);
-        emit("{\"type\":\"perm\"}");
-    }
+            Button retry = new Button(this);
+            retry.setText("حاول تاني");
+            retry.setAllCaps(false);
+            retry.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { recreate(); }
+            });
+            box.addView(retry);
 
-    private boolean allFiles() {
-        try {
-            if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
-            return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
-        } catch (Throwable t) { return false; }
-    }
-
-    @Override public void onBackPressed() {
-        try {
-            web.evaluateJavascript("(function(){try{return !!(window.handleBack&&handleBack());}catch(e){return false;}})()",
-                    new android.webkit.ValueCallback<String>() {
-                        @Override public void onReceiveValue(String value) {
-                            if (value == null || value.equals("false") || value.equals("null")) finish();
-                        }
-                    });
-        } catch (Throwable t) { finish(); }
+            sc.addView(box);
+            setContentView(sc);
+        } catch (Throwable ignored) { }
     }
 
     @Override protected void onResume() {
         super.onResume();
-        emit("{\"type\":\"resume\"}");
+        checkUpdate();
     }
 
-    @Override protected void onDestroy() {
-        try { if (server != null) server.stop(); } catch (Throwable ignored) { }
-        try { if (web != null) { web.loadUrl("about:blank"); web.destroy(); } } catch (Throwable ignored) { }
-        inst = null;
-        super.onDestroy();
+    private int dp(float v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 
-    /* ---------------- الجسر بين الويب وأندرويد ---------------- */
-    public class Bridge {
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(CREAM);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
-        /** قراءة المكتبة في الخلفية عشان واجهة الويب ما تتجمّدش. */
-        @JavascriptInterface public void scanAsync() { scanAsync(false); }
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setBackgroundColor(GREEN);
+        header.setPadding(dp(18), dp(18), dp(18), dp(14));
 
-        @JavascriptInterface public void scanAsync(final boolean deep) {
-            new Thread(new Runnable() {
-                @Override public void run() {
-                    String list = "[]";
-                    String err = null;
-                    try {
-                        list = Library.scan(MainActivity.this, deep).toString();
-                    } catch (Throwable t) {
-                        err = String.valueOf(t);
-                        Log.w("scanAsync: " + t);
-                    }
-                    try {
-                        JSONObject o = new JSONObject();
-                        o.put("type", "scan");
-                        try { o.put("list", new JSONArray(list)); }
-                        catch (Throwable t) { o.put("list", new JSONArray()); }
-                        if (err != null) o.put("error", err);
-                        emit(o.toString());
-                    } catch (Throwable t) { Log.w("scanAsync emit: " + t); }
-                }
-            }, "watr-scan").start();
-        }
+        TextView title = new TextView(this);
+        title.setText("وتر");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(26);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(title);
 
-        @JavascriptInterface public String scan() {
-            try { return Library.scan(MainActivity.this).toString(); } catch (Throwable t) { Log.w("scan: " + t); return "[]"; }
-        }
+        sub = new TextView(this);
+        sub.setText("مشغل الصوت والفيديو");
+        sub.setTextColor(GOLD);
+        sub.setTextSize(13);
+        header.addView(sub);
+        root.addView(header);
 
-        @JavascriptInterface public String browse(String path) {
-            try { return Library.browse(path).toString(); } catch (Throwable t) { return "{}"; }
-        }
+        banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setVisibility(View.GONE);
+        banner.setBackgroundColor(0xFFD6E5BC);
+        banner.setPadding(dp(16), dp(12), dp(16), dp(12));
+        root.addView(banner);
 
-        @JavascriptInterface public String roots() {
-            try { return Library.roots().toString(); } catch (Throwable t) { return "[]"; }
-        }
+        search = new EditText(this);
+        search.setHint("دوّر على ملف أو مجلد");
+        search.setSingleLine(true);
+        search.setTextSize(15);
+        search.setBackgroundColor(Color.WHITE);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        sp.setMargins(dp(14), dp(12), dp(14), dp(8));
+        root.addView(search, sp);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { filter(s.toString()); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
 
-        @JavascriptInterface public String prefsGet() {
-            try { return getSharedPreferences("watr", MODE_PRIVATE).getString("ui", "{}"); } catch (Throwable t) { return "{}"; }
-        }
+        list = new ListView(this);
+        list.setDividerHeight(0);
+        list.setBackgroundColor(CREAM);
+        adapter = new Adapter();
+        list.setAdapter(adapter);
+        root.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        @JavascriptInterface public void prefsSet(String json) {
-            try { getSharedPreferences("watr", MODE_PRIVATE).edit().putString("ui", json).apply(); } catch (Throwable ignored) { }
-        }
+        empty = new TextView(this);
+        empty.setText("مكتبتك فاضية — لو عندك ملفات ومش ظاهرة، اضغط هنا واسمح بالوصول");
+        empty.setTextSize(15);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(dp(24), dp(24), dp(24), dp(24));
+        empty.setVisibility(View.GONE);
+        empty.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { askPermissions(); }
+        });
+        root.addView(empty);
 
-        @JavascriptInterface public void loadQueue(String json, int index) {
-            try {
-                // الويب بيبعت url؛ نحوله لمسار محلي لو ممكن
-                JSONArray arr = new JSONArray(json);
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.getJSONObject(i);
-                    if (!o.has("path") || o.optString("path").isEmpty()) {
-                        String u = o.optString("url", "");
-                        if (u.startsWith("content://") || u.startsWith("file://")) o.put("path", Uri.parse(u).getPath());
-                    }
-                }
-                final String j = arr.toString();
-                final int idx = index;
-                runOnUiThread(new Runnable() { @Override public void run() {
-                    MediaService s = MediaService.get();
-                    if (s != null) s.loadQueue(j, idx);
-                }});
-            } catch (Throwable t) { Log.w("loadQueue: " + t); }
-        }
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { open(shown.get(pos)); }
+        });
 
-        @JavascriptInterface public void play() { onSvc("play"); }
-        @JavascriptInterface public void pause() { onSvc("pause"); }
-        @JavascriptInterface public void stop() { onSvc("stop"); }
+        wrap = new android.widget.FrameLayout(this);
+        wrap.addView(root, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(wrap);
+    }
 
-        @JavascriptInterface public void seek(final int ms) {
-            runOnUiThread(new Runnable() { @Override public void run() {
-                MediaService s = MediaService.get(); if (s != null) s.seek(ms);
-            }});
-        }
-
-        @JavascriptInterface public void setSpeed(final float x) {
-            runOnUiThread(new Runnable() { @Override public void run() {
-                MediaService s = MediaService.get(); if (s != null) s.setSpeed(x);
-            }});
-        }
-
-        @JavascriptInterface public void setSleepTimer(final int minutes) {
-            runOnUiThread(new Runnable() { @Override public void run() {
-                MediaService s = MediaService.get(); if (s != null) s.setSleep(minutes);
-            }});
-        }
-
-        @JavascriptInterface public String state() {
-            MediaService s = MediaService.get();
-            return s == null ? "{}" : s.stateJson();
-        }
-
-        @JavascriptInterface public String info() {
-            try {
-                JSONObject o = new JSONObject();
-                o.put("version", getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
-                o.put("code", Build.VERSION.SDK_INT >= 28
-                        ? getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode()
-                        : getPackageManager().getPackageInfo(getPackageName(), 0).versionCode);
-                o.put("pkg", getPackageName());
-                o.put("platform", "android");
-                o.put("sdk", Build.VERSION.SDK_INT);
-                return o.toString();
-            } catch (Throwable t) { return "{\"version\":\"1.0\",\"pkg\":\"com.elgonady.watr\"}"; }
-        }
-
-        @JavascriptInterface public String diag() {
-            try { return Diag.collect(MainActivity.this); }
-            catch (Throwable t) { Log.w("diag: " + t); return "{\"fatal\":\"" + t + "\"}"; }
-        }
-
-        @JavascriptInterface public String permState() {
-            try {
-                JSONObject o = new JSONObject();
-                boolean media;
-                if (Build.VERSION.SDK_INT >= 33) {
-                    media = checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED;
-                    o.put("notif", checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED);
-                } else {
-                    media = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
-                    o.put("notif", true);
-                }
-                o.put("media", media);
-                o.put("allFiles", allFiles());
-                return o.toString();
-            } catch (Throwable t) { return "{\"media\":false,\"notif\":false,\"allFiles\":false}"; }
-        }
-
-        @JavascriptInterface public void openSettings(final String what) {
-            runOnUiThread(new Runnable() { @Override public void run() {
-                try {
-                    Intent i;
-                    if ("all".equals(what) && Build.VERSION.SDK_INT >= 30) {
-                        i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:" + getPackageName()));
-                    } else if ("notif".equals(what) && Build.VERSION.SDK_INT >= 26) {
-                        i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-                    } else if ("media".equals(what)) {
-                        askPermissions();
-                        return;
-                    } else {
-                        i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + getPackageName()));
-                    }
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(i);
-                } catch (Throwable t) {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                    } catch (Throwable ignored) { }
-                }
-            }});
-        }
-
-        @JavascriptInterface public void pickFolder() {
-            openSettings("all");
-        }
-
-        @JavascriptInterface public void haptic() {
-            try { web.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); } catch (Throwable ignored) { }
-        }
-
-        @JavascriptInterface public void rotate() {
-            runOnUiThread(new Runnable() { @Override public void run() {
-                try { setRequestedOrientation(getResources().getConfiguration().orientation == 2
-                        ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE); } catch (Throwable ignored) { }
-            }});
-        }
-
-
-        @JavascriptInterface public void updCheck(final boolean force) {
-            Updater.check(MainActivity.this, force, new Updater.Result() {
-                @Override public void on(Updater.Info info, String error) {
-                    try {
-                        JSONObject o = new JSONObject();
-                        o.put("type", "upd");
-                        if (info != null) {
-                            o.put("tag", info.tag);
-                            o.put("notes", info.notes == null ? "" : info.notes);
-                            o.put("size", info.size);
-                            o.put("can", Updater.canInstall(MainActivity.this));
-                        } else {
-                            o.put("none", true);
-                        }
-                        emit(o.toString());
-                    } catch (Throwable t) { Log.w("updCheck emit: " + t); }
+    private void showVideo(final List<Lib.Item> q, final int idx) {
+        try {
+            hideVideo();
+            android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+            box.setBackgroundColor(Color.BLACK);
+            surface = new android.view.SurfaceView(this);
+            box.addView(surface, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            final TextView err = new TextView(this);
+            err.setTextColor(Color.WHITE);
+            err.setBackgroundColor(0xFF8A1F1F);
+            err.setTextSize(14);
+            err.setPadding(dp(20), dp(16), dp(20), dp(16));
+            err.setVisibility(View.GONE);
+            android.widget.FrameLayout.LayoutParams ep = new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+            ep.setMargins(dp(20), 0, dp(20), 0);
+            box.addView(err, ep);
+            LinearLayout top = new LinearLayout(this);
+            top.setPadding(dp(20), dp(20), dp(20), dp(20));
+            TextView t = new TextView(this);
+            t.setText(q.get(idx).title);
+            t.setTextColor(Color.WHITE);
+            t.setTextSize(16);
+            top.addView(t);
+            Button close = new Button(this);
+            close.setText("إغلاق");
+            close.setAllCaps(false);
+            close.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { hideVideo(); }
+            });
+            top.addView(close);
+            box.addView(top, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+            LinearLayout bottom = new LinearLayout(this);
+            bottom.setOrientation(LinearLayout.VERTICAL);
+            bottom.setBackgroundColor(0xCC000000);
+            bottom.setPadding(dp(20), dp(12), dp(20), dp(20));
+            vbar = new android.widget.SeekBar(this);
+            bottom.addView(vbar);
+            vtoggle = new Button(this);
+            vtoggle.setText("إيقاف");
+            vtoggle.setAllCaps(false);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.gravity = Gravity.CENTER;
+            bottom.addView(vtoggle, bp);
+            box.addView(bottom, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            vbar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) { }
+                @Override public void onStartTrackingTouch(android.widget.SeekBar s) { dragging = true; }
+                @Override public void onStopTrackingTouch(android.widget.SeekBar s) {
+                    dragging = false;
+                    Playback.seek(MainActivity.this, (long) (s.getProgress() / 1000.0 * Math.max(1, vdur)));
                 }
             });
-        }
-
-        @JavascriptInterface public void updDownload() {
-            final Updater.Info info = Updater.cached(MainActivity.this);
-            if (info == null) { emit("{\"type\":\"updError\",\"msg\":\"مفيش تحديث\"}"); return; }
-            Updater.download(MainActivity.this, info, new Updater.Progress() {
-                @Override public void on(int pct, java.io.File done, String error) {
-                    try {
-                        JSONObject o = new JSONObject();
-                        if (error != null) { o.put("type", "updError"); o.put("msg", error); }
-                        else if (done != null) { o.put("type", "updDone"); o.put("pct", 100); }
-                        else { o.put("type", "updProgress"); o.put("pct", pct); }
-                        emit(o.toString());
-                    } catch (Throwable t) { Log.w("updProgress emit: " + t); }
+            vtoggle.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { Playback.playPause(MainActivity.this); }
+            });
+            Playback.setListener(new Playback.Listener() {
+                @Override public void onTrack(int i, Lib.Item item) { }
+                @Override public void onState(boolean playing, long pos, long dur) {
+                    vdur = dur;
+                    if (vtoggle != null) vtoggle.setText(playing ? "إيقاف" : "تشغيل");
+                    if (!dragging && dur > 0 && vbar != null) vbar.setProgress((int) (pos * 1000 / dur));
+                }
+                @Override public void onError(String message) {
+                    err.setText(message);
+                    err.setVisibility(View.VISIBLE);
                 }
             });
-        }
-
-        @JavascriptInterface public void updInstall() {
-            runOnUiThread(new Runnable() { @Override public void run() {
-                try {
-                    if (Updater.canInstall(MainActivity.this)) { Updater.install(MainActivity.this); return; }
-                    new android.app.AlertDialog.Builder(MainActivity.this)
-                            .setTitle("إذن التثبيت")
-                            .setMessage("عشان وتر يثبّت التحديث، لازم تسمح له بالتثبيت من الإعدادات.")
-                            .setPositiveButton("افتح الإعدادات", new android.content.DialogInterface.OnClickListener() {
-                                @Override public void onClick(android.content.DialogInterface d, int w) {
-                                    try { startActivity(Updater.permissionIntent(MainActivity.this)); } catch (Throwable ignored) { }
-                                }
-                            })
-                            .setNegativeButton("مش دلوقتي", null)
-                            .show();
-                } catch (Throwable t) { Log.w("updInstall: " + t); }
-            }});
-        }
-
-        @JavascriptInterface public void updOpenPage() {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/MrAbdullaElgonady/watr/releases/latest"))); } catch (Throwable ignored) { }
-        }
-
-        @JavascriptInterface public String pendingIntent() {
-            if (pendingUri == null) return "";
-            try {
-                JSONObject o = new JSONObject();
-                o.put("uri", pendingUri);
-                o.put("mime", pendingMime == null ? "" : pendingMime);
-                pendingUri = null;
-                return o.toString();
-            } catch (Throwable t) { return ""; }
-        }
+            Playback.setQueue(this, q, idx);
+            Playback.attachSurface(surface);
+            wrap.addView(box, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            videoBox = box;
+        } catch (Throwable t) { showFatal(t); }
     }
 
-    private void onSvc(final String what) {
-        runOnUiThread(new Runnable() { @Override public void run() {
-            MediaService s = MediaService.get();
-            if (s == null) return;
-            if ("play".equals(what)) s.play();
-            else if ("pause".equals(what)) s.pause();
-            else if ("stop".equals(what)) s.stopPlay();
-        }});
-    }
-}
-
-/** تحديث هادي من آخر إصدار على GitHub — من غير توكن ومن غير حساب. */
-final class Updater {
-    static final String API = "https://api.github.com/repos/MrAbdullaElgonady/watr/releases/latest";
-    static final Handler H = new Handler(Looper.getMainLooper());
-
-    static class Info { public String tag, notes, apkUrl; public long size; }
-    interface Result { void on(Info info, String error); }
-    interface Progress { void on(int pct, File done, String error); }
-
-    private Updater() { }
-
-    static SharedPreferences sp(Context c) { return c.getSharedPreferences("upd", Context.MODE_PRIVATE); }
-
-    static Info cached(Context c) {
-        SharedPreferences p = sp(c);
-        String t = p.getString("tag", null);
-        if (t == null) return null;
-        Info i = new Info();
-        i.tag = t;
-        i.notes = p.getString("notes", "");
-        i.apkUrl = p.getString("url", "");
-        i.size = p.getLong("size", 0);
-        return isNewer(c, i.tag, p.getLong("pub", 0)) ? i : null;
-    }
-
-    static long installTime(Context c) {
-        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime; } catch (Throwable e) { return 0; }
-    }
-
-    static int myCode(Context c) {
+    private void hideVideo() {
         try {
-            PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
-            return Build.VERSION.SDK_INT >= 28 ? (int) pi.getLongVersionCode() : pi.versionCode;
-        } catch (Throwable e) { return 0; }
-    }
-
-    /** الوسم v1.0.N والبناء بياخد versionCode = 1000 + N، فالمقارنة مضبوطة. */
-    static boolean isNewer(Context c, String tag, long publishedMs) {
-        int code = myCode(c);
-        try {
-            int n = Integer.parseInt(tag.substring(tag.lastIndexOf('.') + 1));
-            if (code >= 1000) return 1000 + n > code;
+            Playback.detachSurface();
+            Playback.stop(this);
+            if (videoBox != null && wrap != null) wrap.removeView(videoBox);
         } catch (Throwable ignored) { }
-        return publishedMs > installTime(c) + 60_000L;
+        videoBox = null;
     }
 
-    /** بيفحص مرة كل 24 ساعة إلا لو force. لو مفيش نت بيرجع بهدوء. */
-    static void check(final Context ctx, final boolean force, final Result cb) {
-        final Context c = ctx.getApplicationContext();
-        if (!force && System.currentTimeMillis() - sp(c).getLong("last", 0) < 24L * 3600_000L) {
-            final Info ci = cached(c);
-            H.post(new Runnable() { @Override public void run() { cb.on(ci, null); } });
-            return;
-        }
-        new Thread(new Runnable() {
-            @Override public void run() {
-                Info found = null;
-                String err = null;
-                try {
-                    HttpURLConnection h = (HttpURLConnection) new URL(API).openConnection();
-                    h.setConnectTimeout(8000);
-                    h.setReadTimeout(10000);
-                    h.setRequestProperty("Accept", "application/vnd.github+json");
-                    h.setRequestProperty("User-Agent", "Watr");
-                    if (h.getResponseCode() != 200) throw new Exception("HTTP " + h.getResponseCode());
-                    String body = readAll(h.getInputStream());
-                    JSONObject j = new JSONObject(body);
-                    String tag = j.getString("tag_name");
-                    long pub = parseDate(j.optString("published_at"));
-                    JSONArray as = j.optJSONArray("assets");
-                    String url = null;
-                    long size = 0;
-                    for (int i = 0; as != null && i < as.length(); i++) {
-                        JSONObject a = as.getJSONObject(i);
-                        if (a.optString("name").endsWith(".apk")) {
-                            url = a.getString("browser_download_url");
-                            size = a.optLong("size");
-                            break;
-                        }
-                    }
-                    sp(c).edit().putLong("last", System.currentTimeMillis()).putString("tag", tag)
-                            .putString("notes", j.optString("body", ""))
-                            .putString("url", url == null ? "" : url)
-                            .putLong("size", size).putLong("pub", pub).apply();
-                    if (url != null && isNewer(c, tag, pub)) {
-                        found = new Info();
-                        found.tag = tag;
-                        found.notes = j.optString("body", "");
-                        found.apkUrl = url;
-                        found.size = size;
-                    }
-                } catch (Throwable e) {
-                    err = "مفيش إنترنت أو مفيش رد دلوقتي";
-                }
-                final Info f = found;
-                final String e2 = err;
-                H.post(new Runnable() { @Override public void run() { cb.on(f, e2); } });
-            }
-        }, "watr-update").start();
+    @Override public void onBackPressed() {
+        if (videoBox != null) { hideVideo(); return; }
+        super.onBackPressed();
     }
 
-    static long parseDate(String s) {
-        try {
-            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
-            f.setTimeZone(TimeZone.getTimeZone("UTC"));
-            Date d = f.parse(s);
-            return d == null ? 0 : d.getTime();
-        } catch (Throwable e) { return 0; }
-    }
-
-    static String readAll(InputStream in) throws Exception {
-        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
-        byte[] b = new byte[8192];
-        int n;
-        while ((n = in.read(b)) > 0) o.write(b, 0, n);
-        in.close();
-        return o.toString("UTF-8");
-    }
-
-    static File apkFile(Context c) { return new File(new File(c.getCacheDir(), "updates"), "watr-update.apk"); }
-
-    /** ينزّل الـAPK في الكاش مع نسبة التقدم. */
-    static void download(final Context ctx, final Info info, final Progress cb) {
-        final Context c = ctx.getApplicationContext();
-        new Thread(new Runnable() {
-            @Override public void run() {
-                File dir = new File(c.getCacheDir(), "updates");
-                dir.mkdirs();
-                File[] old = dir.listFiles();
-                for (int i = 0; old != null && i < old.length; i++) old[i].delete();
-                final File out = apkFile(c);
-                try {
-                    HttpURLConnection h = (HttpURLConnection) new URL(info.apkUrl).openConnection();
-                    h.setConnectTimeout(10000);
-                    h.setReadTimeout(20000);
-                    h.setInstanceFollowRedirects(true);
-                    h.setRequestProperty("User-Agent", "Watr");
-                    if (h.getResponseCode() != 200) throw new Exception("HTTP " + h.getResponseCode());
-                    long total = h.getContentLengthLong() > 0 ? h.getContentLengthLong() : info.size;
-                    long got = 0;
-                    int last = -1;
-                    InputStream in = h.getInputStream();
-                    FileOutputStream fo = new FileOutputStream(out);
-                    try {
-                        byte[] b = new byte[32768];
-                        int n;
-                        while ((n = in.read(b)) > 0) {
-                            fo.write(b, 0, n);
-                            got += n;
-                            int pct = total > 0 ? (int) (got * 100 / total) : 0;
-                            if (pct != last) {
-                                last = pct;
-                                final int pp = pct;
-                                H.post(new Runnable() { @Override public void run() { cb.on(pp, null, null); } });
-                            }
-                        }
-                    } finally {
-                        try { in.close(); } catch (Throwable ignored) { }
-                        try { fo.close(); } catch (Throwable ignored) { }
-                    }
-                    if (total > 0 && got < total) throw new Exception("short");
-                    H.post(new Runnable() { @Override public void run() { cb.on(100, out, null); } });
-                } catch (Throwable e) {
-                    out.delete();
-                    H.post(new Runnable() { @Override public void run() { cb.on(0, null, "التنزيل وقف. حاول تاني بعد شوية"); } });
-                }
-            }
-        }, "watr-update-dl").start();
-    }
-
-    static boolean canInstall(Context c) {
-        try { return Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls(); } catch (Throwable e) { return false; }
-    }
-
-    static Intent permissionIntent(Context c) {
-        return new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()));
-    }
-
-    /** التثبيت من خلال جلسة PackageInstaller — من غير FileProvider ولا مسار ملف. */
-    static void install(Context c) {
-        try {
-            android.content.pm.PackageInstaller pi = c.getPackageManager().getPackageInstaller();
-            android.content.pm.PackageInstaller.SessionParams p = new android.content.pm.PackageInstaller.SessionParams(
-                    android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            int id = pi.createSession(p);
-            android.content.pm.PackageInstaller.Session s = pi.openSession(id);
-            java.io.File apk = apkFile(c);
-            java.io.InputStream in = new java.io.FileInputStream(apk);
-            java.io.OutputStream out = s.openWrite("base.apk", 0, apk.length());
-            try {
-                byte[] b = new byte[65536];
-                int n;
-                while ((n = in.read(b)) > 0) out.write(b, 0, n);
-            } finally {
-                try { in.close(); } catch (Throwable ignored) { }
-                try { out.close(); } catch (Throwable ignored) { }
-            }
-            s.fsync(out);
-            android.content.Intent res = new android.content.Intent(c, MainActivity.class)
-                    .setAction("com.elgonady.watr.INSTALL_RESULT");
-            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT
-                    | (android.os.Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0);
-            android.app.PendingIntent pend = android.app.PendingIntent.getActivity(c, id, res, flags);
-            s.commit(pend.getIntentSender());
-            s.close();
-        } catch (Throwable t) {
-            Log.w("install: " + t);
-            try {
-                android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                i.setDataAndType(android.net.Uri.parse("https://github.com/MrAbdullaElgonady/watr/releases/latest"),
-                        "text/html").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                c.startActivity(i);
-            } catch (Throwable ignored) { }
+    private void open(Lib.Item it) {
+        List<Lib.Item> q = new ArrayList<>(shown);
+        int idx = q.indexOf(it);
+        if (it.video) {
+            showVideo(q, Math.max(0, idx));
+        } else {
+            Intent i = new Intent(this, MediaService.class);
+            i.setAction(MediaService.ACTION_PLAY_LIST);
+            MediaService.setPending(q, Math.max(0, idx));
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
         }
     }
 
+    private void askPermissions() {
+        List<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_MEDIA_AUDIO);
+            if (checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_MEDIA_VIDEO);
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS);
+        } else {
+            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 71);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        super.onRequestPermissionsResult(code, p, r);
+        loadLibrary();
+    }
+
+    private void loadLibrary() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final List<Lib.Item> items = Lib.load(MainActivity.this);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            all.clear();
+                            all.addAll(items);
+                            filter(search.getText().toString());
+                        } catch (Throwable t) { showFatal(t); }
+                    }
+                });
+            }
+        }, "watr-lib").start();
+    }
+
+    private void filter(String q) {
+        String s = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        shown.clear();
+        for (Lib.Item it : all) {
+            if (s.isEmpty() || it.title.toLowerCase(Locale.ROOT).contains(s)
+                    || it.folder.toLowerCase(Locale.ROOT).contains(s)) shown.add(it);
+        }
+        adapter.notifyDataSetChanged();
+        boolean none = shown.isEmpty();
+        empty.setVisibility(none ? View.VISIBLE : View.GONE);
+        list.setVisibility(none ? View.GONE : View.VISIBLE);
+        String base = all.isEmpty() ? "مشغل الصوت والفيديو" : all.size() + " ملف في مكتبتك";
+        int pl = Legacy.playlists(MainActivity.this);
+        sub.setText(pl > 0 ? base + " · " + pl + " قائمة محفوظة" : base);
+    }
+
+    private class Adapter extends BaseAdapter {
+        @Override public int getCount() { return shown.size(); }
+        @Override public Object getItem(int i) { return shown.get(i); }
+        @Override public long getItemId(int i) { return shown.get(i).id; }
+        @Override public View getView(int pos, View v, ViewGroup parent) {
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(16), dp(12), dp(16), dp(12));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.WHITE);
+            bg.setCornerRadius(dp(14));
+            row.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(dp(12), dp(4), dp(12), dp(4));
+            row.setLayoutParams(lp);
+
+            Lib.Item it = shown.get(pos);
+            TextView t = new TextView(MainActivity.this);
+            t.setText((it.video ? "🎬 " : "🎵 ") + it.title);
+            t.setTextSize(16);
+            t.setTextColor(0xFF1E2A1B);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(t);
+
+            TextView m = new TextView(MainActivity.this);
+            m.setText(it.folder + " · " + it.ext.toUpperCase());
+            m.setTextSize(12);
+            m.setTextColor(GREEN2);
+            row.addView(m);
+            return row;
+        }
+    }
+
+    /* ---------- كارت التحديث ---------- */
+    private void checkUpdate() {
+        Updater.check(this, false, new Updater.Result() {
+            @Override public void on(Updater.Info info, String error) {
+                if (info == null) return;
+                showBanner(info);
+            }
+        });
+    }
+
+    private void showBanner(final Updater.Info info) {
+        banner.removeAllViews();
+        TextView t = new TextView(this);
+        t.setText("تحديث جديد  " + info.tag);
+        t.setTextSize(16);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(GREEN);
+        banner.addView(t);
+
+        if (info.notes != null && !info.notes.isEmpty()) {
+            TextView n = new TextView(this);
+            String notes = info.notes.trim();
+            n.setText(notes.length() > 400 ? notes.substring(0, 400) : notes);
+            n.setTextSize(12);
+            n.setTextColor(GREEN2);
+            banner.addView(n);
+        }
+        if (info.size > 0) {
+            TextView s = new TextView(this);
+            s.setText("الحجم حوالي " + Math.round(info.size / 1048576.0) + " ميجا");
+            s.setTextSize(12);
+            s.setTextColor(GREEN2);
+            banner.addView(s);
+        }
+
+        final Button go = new Button(this);
+        go.setText("نزّل وسطّب");
+        go.setAllCaps(false);
+        go.setTextColor(Color.WHITE);
+        go.setBackgroundColor(GREEN2);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        bp.topMargin = dp(8);
+        banner.addView(go, bp);
+
+        go.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                go.setEnabled(false);
+                go.setText("بينزّل... 0%");
+                Updater.download(MainActivity.this, info, new Updater.Progress() {
+                    @Override public void on(int pct, java.io.File done, String error) {
+                        if (error != null) { go.setEnabled(true); go.setText("حاول تاني"); return; }
+                        if (done != null) {
+                            go.setEnabled(true);
+                            go.setText("سطّب دلوقتي");
+                            go.setOnClickListener(new View.OnClickListener() {
+                                @Override public void onClick(View v) {
+                                    if (Updater.canInstall(MainActivity.this)) Updater.install(MainActivity.this);
+                                    else startActivity(Updater.permissionIntent(MainActivity.this));
+                                }
+                            });
+                        } else {
+                            go.setText("بينزّل... " + pct + "%");
+                        }
+                    }
+                });
+            }
+        });
+        banner.setVisibility(View.VISIBLE);
+    }
 }

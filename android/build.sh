@@ -10,21 +10,32 @@ export PATH="$JAVA_HOME/bin:$BT:$PATH"
 VC="${VERSION_CODE:-1}"
 VN="${VERSION_NAME:-1.0}"
 
+if [ ! -d libs ] && [ -x ./fetch-libs.sh ]; then ./fetch-libs.sh; fi
 rm -rf build out
 mkdir -p build/res build/gen build/classes build/dex out app/src/main/assets
 rm -rf app/src/main/assets/ui
 cp -r ../ui app/src/main/assets/ui
 
 aapt2 compile --dir app/src/main/res -o build/res/res.zip
+LIBS_CP=""
+EXTRA_PKGS=""
+if [ -d libs ]; then
+  LIBS_CP="$(ls libs/*.jar 2>/dev/null | tr '\n' ':')"
+fi
+if [ -d libs-res ] && [ -n "$(ls -A libs-res 2>/dev/null)" ]; then
+  aapt2 compile --dir libs-res -o build/res/libres.zip
+  EXTRA_PKGS="--extra-packages androidx.media3.exoplayer"
+fi
 aapt2 link -o build/unsigned.apk -I "$PLAT" \
   --manifest app/src/main/AndroidManifest.xml -R build/res/res.zip \
+  $([ -f build/res/libres.zip ] && echo "-R build/res/libres.zip") $EXTRA_PKGS \
   --java build/gen --min-sdk-version 24 --target-sdk-version 34 \
   -A app/src/main/assets --version-code "$VC" --version-name "$VN" --auto-add-overlay
 
-javac -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath "$PLAT" -classpath "$PLAT" \
-  -d build/classes $(find build/gen app/src/main/java -name '*.java')
+javac -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath "$PLAT" -classpath "$PLAT:$LIBS_CP" \
+  -d build/classes $(find build/gen app/src/main/java -name '*.java' ! -name 'Diag.java' ! -name 'Library.java' ! -name 'MediaServer.java')
 
-d8 --lib "$PLAT" --release --min-api 24 --output build/dex $(find build/classes -name '*.class')
+d8 --lib "$PLAT" --release --min-api 24 --output build/dex $(find build/classes -name '*.class') $([ -d libs ] && ls libs/*.jar 2>/dev/null)
 
 cp build/unsigned.apk build/unaligned.apk
 (cd build && zip -q -j unaligned.apk dex/classes.dex)
