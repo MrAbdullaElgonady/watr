@@ -349,3 +349,5 @@ body[dir=ltr] #toast { transform: translateX(-50%) translateY(8px); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .dlg { padding: 0; }
 }
+
+.fatal{position:fixed;left:8px;right:8px;top:8px;z-index:9999;background:#8a1f1f;color:#fff;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.5;direction:rtl;box-shadow:0 6px 20px rgba(0,0,0,.25)}
