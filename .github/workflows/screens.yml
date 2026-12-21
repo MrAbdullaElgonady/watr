@@ -1,0 +1,80 @@
+name: Watr screenshots (emulator)
+
+# بيشتغل يدوي، أو بعد ما إصدار جديد يتنشر.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'الإصدار (سيبه فاضي لآخر إصدار)'
+        required: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve APK url
+        id: apk
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG="${{ github.event.release.tag_name }}"; fi
+          if [ -z "$TAG" ]; then TAG="$(curl -s https://api.github.com/repos/${{ github.repository }}/releases/latest | python3 -c 'import sys,json;print(json.load(sys.stdin)["tag_name"])')"; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "url=https://github.com/${{ github.repository }}/releases/download/$TAG/Watr.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Download APK
+        run: curl -sSL -o Watr.apk "${{ steps.apk.outputs.url }}" && ls -l Watr.apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Boot emulator, install, and capture screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none
+          script: |
+            set -e
+            adb wait-for-device
+            adb install -r Watr.apk
+            adb shell pm grant com.elgonady.watr android.permission.READ_MEDIA_AUDIO || true
+            adb shell pm grant com.elgonady.watr android.permission.READ_MEDIA_VIDEO || true
+            adb shell pm grant com.elgonady.watr android.permission.POST_NOTIFICATIONS || true
+            adb shell am start -n com.elgonady.watr/.MainActivity
+            sleep 12
+            mkdir -p shots
+            snap () { adb exec-out screencap -p > "shots/$1.png"; echo "shot $1"; }
+            # مقاس Pixel 6 = 1080x2400. الشريط السفلي على ارتفاع ~2280، وأربع تبويبات.
+            snap 1-home
+            adb shell input tap 405 2280 ; sleep 3 ; snap 2-library
+            adb shell input tap 675 2280 ; sleep 3 ; snap 3-playlists
+            adb shell input tap 945 2280 ; sleep 3 ; snap 4-settings
+            # أعمق شاشة: قائمة تشغيل، ثم المشغل
+            adb shell input tap 675 2280 ; sleep 2
+            adb shell input tap 540 760  ; sleep 3 ; snap 5-playlist
+            adb shell input tap 540 1200 ; sleep 4 ; snap 6-player
+            # الثيم الغامق
+            adb shell "cmd uimode night yes" ; sleep 4 ; snap 7-home-dark
+            adb shell input tap 945 2280 ; sleep 3 ; snap 8-settings-dark
+            adb shell "cmd uimode night no"
+            ls -l shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: watr-screens-${{ steps.apk.outputs.tag }}
+          path: shots/*.png
+          retention-days: 30

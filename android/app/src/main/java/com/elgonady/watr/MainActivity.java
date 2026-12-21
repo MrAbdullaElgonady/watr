@@ -615,10 +615,10 @@ public class MainActivity extends Activity {
         b.setGravity(Gravity.CENTER);
         b.setPadding(0, dp(Theme.S2), 0, dp(Theme.S1));
         b.setBackground(Shapes.ripple(this, 0x00000000, Theme.RADIUS_BTN));
-        ImageView ico = Icons.view(this, iconId, Theme.ICON, idx == 0 ? Theme.primaryMid() : Theme.textDim());
+        ImageView ico = Icons.view(this, iconId, Theme.ICON, idx == 0 ? Theme.navActive() : Theme.textDim());
         b.addView(ico);
         TextView t = Components.text(this, label, Theme.T12,
-                idx == 0 ? Theme.primaryMid() : Theme.textDim(),
+                idx == 0 ? Theme.navActive() : Theme.textDim(),
                 idx == 0 ? Theme.W_SEMIBOLD : Theme.W_REGULAR);
         t.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
@@ -653,8 +653,8 @@ public class MainActivity extends Activity {
                 int iconOnId = ((Integer) navItems.get(i)[3]).intValue();
                 boolean on = i == t;
                 ico.setImageDrawable(new Icons.Glyph(this, on ? iconOnId : iconId,
-                        on ? Theme.primaryMid() : Theme.textDim()));
-                lab.setTextColor(on ? Theme.primaryMid() : Theme.textDim());
+                        on ? Theme.navActive() : Theme.textDim()));
+                lab.setTextColor(on ? Theme.navActive() : Theme.textDim());
                 lab.setTypeface(Theme.font(this, on ? Theme.W_SEMIBOLD : Theme.W_REGULAR));
             }
             body.removeAllViews();
@@ -771,56 +771,72 @@ public class MainActivity extends Activity {
 
     private View resumeCard(final Lib.Item it) {
         LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Ui.round(this, Ui.green2(), 22));
-        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        card.setPadding(dp(14), dp(14), dp(14), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(dp(14), dp(10), dp(14), dp(10));
         card.setLayoutParams(lp);
 
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setGravity(Gravity.END);
-        TextView k = Ui.label(this, "كمّل من حيث وقفت", 12, Ui.gold(), false);
-        k.setGravity(Gravity.END);
-        TextView t = Ui.label(this, it.title, 20, Color.WHITE, true);
-        t.setGravity(Gravity.END);
+        texts.setGravity(Gravity.CENTER_VERTICAL);
+        TextView k = Ui.label(this, "شغّال دلوقتي", 12, Ui.gold(), false);
+        TextView t = Ui.label(this, it.title, 17, Color.WHITE, true);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         long pos = Mem.pos(this, Pl.trackId(it));
-        String where = pos > 3000 ? fmtDur(pos) + " من " + fmtDur(it.dur) : "من الأول";
-        TextView m = Ui.label(this, (it.artist == null || it.artist.isEmpty() ? it.folder : it.artist) + " • " + where, 12, 0xFFD9E4CC, false);
-        m.setGravity(Gravity.END);
+        String where = pos > 3000 ? fmtDur(pos) + " من " + fmtDur(it.dur) : (it.dur > 0 ? fmtDur(it.dur) : "جاهز");
+        TextView m = Ui.label(this, (it.artist == null || it.artist.isEmpty() ? it.folder : it.artist) + " · " + where, 12, 0xFFD9E4CC, false);
+        m.setSingleLine(true);
+        m.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(k);
-        texts.addView(t);
-        texts.addView(m);
-
-        android.widget.SeekBar bar = new android.widget.SeekBar(this);
-        bar.setMax(1000);
-        bar.setProgress(it.dur > 0 ? (int) Math.min(1000, pos * 1000 / it.dur) : 0);
-        bar.setPadding(0, dp(4), 0, 0);
-        bar.setEnabled(false);
-        texts.addView(bar);
-
-        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams tp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tp2.topMargin = dp(2);
+        texts.addView(t, tp2);
+        LinearLayout.LayoutParams mp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mp2.topMargin = dp(2);
+        texts.addView(m, mp2);
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         FrameLayout art = new FrameLayout(this);
         art.setBackground(Ui.coverBg(this));
-        TextView letter = Ui.label(this, Ui.letter(it.title), 26, Ui.gold(), true);
+        TextView letter = Ui.label(this, Ui.letter(it.title), 22, Ui.gold(), true);
         letter.setGravity(Gravity.CENTER);
         art.addView(letter, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(84), dp(84));
-        alp.rightMargin = dp(12);
-        card.addView(art, alp);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(58), dp(58));
+        alp.rightMargin = dp(10);
+        row.addView(art, alp);
 
         LinearLayout play = new LinearLayout(this);
         play.setGravity(Gravity.CENTER);
-        play.setBackground(Ui.round(this, Ui.gold(), 30));
-        play.addView(new Ui.Ico(this, Ui.Ico.PLAY, Ui.green()), new LinearLayout.LayoutParams(dp(22), dp(22)));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(64), dp(40));
-        plp.leftMargin = dp(6);
-        card.addView(play, plp);
+        play.setBackground(Ui.round(this, Ui.gold(), 26));
+        play.addView(new Ui.Ico(this, Ui.Ico.PLAY, Ui.green()), new LinearLayout.LayoutParams(dp(20), dp(20)));
+        row.addView(play, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        card.addView(row);
+
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setBackground(Ui.round(this, 0x33FFFFFF, 4));
+        int pct = it.dur > 0 ? (int) Math.max(0, Math.min(1000, pos * 1000 / it.dur)) : 0;
+        View done = new View(this);
+        done.setBackground(Ui.round(this, Ui.gold(), 4));
+        track.addView(done, new LinearLayout.LayoutParams(0, dp(5), Math.max(1, pct)));
+        View rest = new View(this);
+        track.addView(rest, new LinearLayout.LayoutParams(0, dp(5), Math.max(1, 1000 - pct)));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
+        tlp.topMargin = dp(12);
+        card.addView(track, tlp);
 
         View.OnClickListener go = new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -3562,4 +3578,5 @@ public class MainActivity extends Activity {
         }
     }
 }
+
 
