@@ -56,19 +56,18 @@ jobs:
             adb shell am start -n com.elgonady.watr/.MainActivity
             sleep 12
             mkdir -p shots
-            snap () { adb exec-out screencap -p > "shots/$1.png"; echo "shot $1"; }
             # مقاس Pixel 6 = 1080x2400. الشريط السفلي على ارتفاع ~2280، وأربع تبويبات.
-            snap 1-home
-            adb shell input tap 405 2280 ; sleep 3 ; snap 2-library
-            adb shell input tap 675 2280 ; sleep 3 ; snap 3-playlists
-            adb shell input tap 945 2280 ; sleep 3 ; snap 4-settings
+            adb exec-out screencap -p > "shots/1-home.png"
+            adb shell input tap 405 2280 ; sleep 3 ; adb exec-out screencap -p > "shots/2-library.png"
+            adb shell input tap 675 2280 ; sleep 3 ; adb exec-out screencap -p > "shots/3-playlists.png"
+            adb shell input tap 945 2280 ; sleep 3 ; adb exec-out screencap -p > "shots/4-settings.png"
             # أعمق شاشة: قائمة تشغيل، ثم المشغل
             adb shell input tap 675 2280 ; sleep 2
-            adb shell input tap 540 760  ; sleep 3 ; snap 5-playlist
-            adb shell input tap 540 1200 ; sleep 4 ; snap 6-player
+            adb shell input tap 540 760  ; sleep 3 ; adb exec-out screencap -p > "shots/5-playlist.png"
+            adb shell input tap 540 1200 ; sleep 4 ; adb exec-out screencap -p > "shots/6-player.png"
             # الثيم الغامق
-            adb shell "cmd uimode night yes" ; sleep 4 ; snap 7-home-dark
-            adb shell input tap 945 2280 ; sleep 3 ; snap 8-settings-dark
+            adb shell "cmd uimode night yes" ; sleep 4 ; adb exec-out screencap -p > "shots/7-home-dark.png"
+            adb shell input tap 945 2280 ; sleep 3 ; adb exec-out screencap -p > "shots/8-settings-dark.png"
             adb shell "cmd uimode night no"
             ls -l shots
 
