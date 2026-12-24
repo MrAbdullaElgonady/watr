@@ -49,6 +49,10 @@ final class Theme {
     static int textDim()   { return dark ? 0xFFA9B79E : 0xFF5C6B54; }
     static int line()      { return dark ? 0x1FFFFFFF : 0x14000000; }
     static int danger()    { return 0xFFB3261E; }
+    /** لون التبويب النشط في الشريط السفلي — فاتح على الغامق. */
+    static int navActive(){ return dark ? 0xFFC9E3A8 : 0xFF4F6F3A; }
+    /** خلفية حبّة التبويب النشطة. */
+    static int navPill()  { return dark ? 0x29E8D9A8 : 0xFFE6EDD8; }
 
     /* ---------- المسافات: شبكة 4 ---------- */
     static final int S1 = 4;
@@ -881,3 +885,4 @@ final class Components {
         });
     }
 }
+
