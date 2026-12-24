@@ -89,6 +89,9 @@ public class MainActivity extends Activity {
     private final android.os.Handler uiH = new android.os.Handler(android.os.Looper.getMainLooper());
     private int screen = 0; // 0 = الرئيسية، 1 = قوائم التشغيل، 2 = قائمة واحدة
     private LinearLayout root, body, navBar, header;
+    private View drawerScrim;
+    private LinearLayout drawerPanel;
+    private boolean drawerOpen = false;
     private TextView hdTitle, hdSub;
     private final java.util.List<Object[]> navItems = new ArrayList<>();
 
@@ -230,6 +233,10 @@ public class MainActivity extends Activity {
         titles.addView(hdSub);
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        header.addView(iconBtn(Icons.LIST, new View.OnClickListener() {
+            @Override public void onClick(View v) { openDrawer(); }
+        }), 0);
+
         header.addView(iconBtn(Icons.SEARCH, new View.OnClickListener() {
             @Override public void onClick(View v) { setTab(1); if (libSearch != null) libSearch.requestFocus(); }
         }));
@@ -270,6 +277,7 @@ public class MainActivity extends Activity {
         wrap = new android.widget.FrameLayout(this);
         wrap.addView(root, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        buildDrawer();
         setContentView(wrap);
         homeRoot = root;
         setTab(0);
@@ -632,6 +640,135 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         b.setLayoutParams(lp);
         return b;
+    }
+
+    /* ---------------- الدراور الجانبي ---------------- */
+
+    private void buildDrawer() {
+        try {
+            navBar.setVisibility(View.GONE);
+
+            drawerScrim = new View(this);
+            drawerScrim.setBackgroundColor(0x99101410);
+            drawerScrim.setVisibility(View.GONE);
+            drawerScrim.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { closeDrawer(); }
+            });
+            wrap.addView(drawerScrim, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            drawerPanel = new LinearLayout(this);
+            drawerPanel.setOrientation(LinearLayout.VERTICAL);
+            drawerPanel.setBackground(Shapes.round(this, Theme.surface(), 0));
+            drawerPanel.setPadding(dp(Theme.S4), dp(Theme.S5), dp(Theme.S4), dp(Theme.S4));
+            drawerPanel.setElevation(dp(16));
+            drawerPanel.setVisibility(View.GONE);
+
+            /* رأس الدراور */
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            FrameLayout av = new FrameLayout(this);
+            av.setBackground(Shapes.header(this, 18));
+            TextView avt = Components.text(this, "و", Theme.T22, Theme.gold(), Theme.W_BOLD);
+            avt.setGravity(Gravity.CENTER);
+            av.addView(avt, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            head.addView(av, new LinearLayout.LayoutParams(dp(52), dp(52)));
+            LinearLayout ht = new LinearLayout(this);
+            ht.setOrientation(LinearLayout.VERTICAL);
+            TextView hn = Components.text(this, "وتر", Theme.T18, Theme.text(), Theme.W_BOLD);
+            TextView hs = Components.text(this, "مكتبتك، بصوتك", Theme.T12, Theme.textDim(), Theme.W_REGULAR);
+            ht.addView(hn);
+            ht.addView(hs);
+            LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            htlp.rightMargin = dp(Theme.S3);
+            head.addView(ht, htlp);
+            drawerPanel.addView(head);
+
+            View sep = new View(this);
+            sep.setBackgroundColor(Theme.line());
+            LinearLayout.LayoutParams seplp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.7f)));
+            seplp.topMargin = dp(Theme.S4);
+            drawerPanel.addView(sep, seplp);
+
+            drawerItem("الرئيسية", Icons.HOME, 0);
+            drawerItem("المكتبة", Icons.LIBRARY, 1);
+            drawerItem("قوائم التشغيل", Icons.LIST, 2);
+            drawerItem("الإعدادات", Icons.SETTINGS, 3);
+
+            View gap = new View(this);
+            drawerPanel.addView(gap, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            TextView ver = Components.text(this, "وتر · الإصدار " + versionName(),
+                    Theme.T12, Theme.textDim(), Theme.W_REGULAR);
+            ver.setGravity(Gravity.CENTER);
+            drawerPanel.addView(ver);
+
+            android.widget.FrameLayout.LayoutParams plp = new android.widget.FrameLayout.LayoutParams(
+                    Math.min(dp(300), getResources().getDisplayMetrics().widthPixels - dp(56)),
+                    ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+            drawerPanel.setTranslationX(plp.width);
+            wrap.addView(drawerPanel, plp);
+        } catch (Throwable t) {
+            Log.w("drawer: " + t);
+        }
+    }
+
+    private void drawerItem(String label, int iconId, final int tabIndex) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(Theme.S3), 0, dp(Theme.S3), 0);
+        row.setBackground(Shapes.ripple(this, 0x00000000, 15));
+        row.setClickable(true);
+        row.setFocusable(true);
+        ImageView ic = Icons.view(this, iconId, Theme.ICON, Theme.primaryMid());
+        row.addView(ic);
+        TextView t = Components.text(this, label, Theme.T14, Theme.text(), Theme.W_MEDIUM);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.rightMargin = dp(Theme.S3);
+        row.addView(t, tlp);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                closeDrawer();
+                setTab(tabIndex);
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        rlp.topMargin = dp(4);
+        drawerPanel.addView(row, rlp);
+    }
+
+    private void openDrawer() {
+        try {
+            if (drawerPanel == null || drawerOpen) return;
+            drawerOpen = true;
+            drawerPanel.setVisibility(View.VISIBLE);
+            drawerScrim.setVisibility(View.VISIBLE);
+            drawerScrim.setAlpha(0f);
+            drawerScrim.animate().alpha(1f).setDuration(140).start();
+            drawerPanel.animate().translationX(0f).setDuration(180).start();
+        } catch (Throwable ignored) { }
+    }
+
+    private void closeDrawer() {
+        try {
+            if (drawerPanel == null || !drawerOpen) return;
+            drawerOpen = false;
+            drawerPanel.animate().translationX(drawerPanel.getWidth()).setDuration(160)
+                    .withEndAction(new Runnable() {
+                        @Override public void run() { drawerPanel.setVisibility(View.GONE); }
+                    }).start();
+            drawerScrim.animate().alpha(0f).setDuration(160).withEndAction(new Runnable() {
+                @Override public void run() { drawerScrim.setVisibility(View.GONE); }
+            }).start();
+        } catch (Throwable ignored) { }
     }
 
     private void setTab(int t) {
@@ -2169,6 +2306,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (drawerOpen) { closeDrawer(); return; }
         if (videoBox != null) { hideVideo(); return; }
         if (screen == 2 || screen == 3 || screen == 1) { goHome(); return; }
         if (tab != 0) { setTab(0); return; }
@@ -2181,6 +2319,16 @@ public class MainActivity extends Activity {
 
 
     /* ---------------- المشغل الكامل ---------------- */
+
+    /** العنصر اللي بعده في نفس قائمة التشغيل. */
+    private Lib.Item nextInQueue() {
+        try {
+            List<Lib.Item> q = Playback.queueSnapshot();
+            int i = Playback.currentIndex();
+            if (q == null || i < 0 || i + 1 >= q.size()) return null;
+            return q.get(i + 1);
+        } catch (Throwable t) { return null; }
+    }
 
     private void openPlayer() {
         openPlayer(Playback.current());
@@ -2414,6 +2562,37 @@ public class MainActivity extends Activity {
 
             col.addView(extra, elp);
 
+            /* شريط «التالي» — بيوريك اللي جاي في نفس القائمة */
+            try {
+                Lib.Item nxItem = nextInQueue();
+                if (nxItem != null) {
+                    LinearLayout nxt = Components.card(MainActivity.this);
+                    nxt.setOrientation(LinearLayout.HORIZONTAL);
+                    nxt.setGravity(Gravity.CENTER_VERTICAL);
+                    LinearLayout ntx = new LinearLayout(MainActivity.this);
+                    ntx.setOrientation(LinearLayout.VERTICAL);
+                    TextView nk = Components.text(MainActivity.this, "التالي", Theme.T12, Theme.textDim(), Theme.W_REGULAR);
+                    TextView nt = Components.text(MainActivity.this, nxItem.title, Theme.T14, Theme.text(), Theme.W_SEMIBOLD);
+                    nt.setSingleLine(true);
+                    nt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    ntx.addView(nk);
+                    ntx.addView(nt);
+                    nxt.addView(ntx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    ImageView nbtn = Icons.button(MainActivity.this, Icons.NEXT, Theme.primaryMid());
+                    nbtn.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) { Playback.next(MainActivity.this); refreshPlayer(); }
+                    });
+                    nxt.addView(nbtn);
+                    nxt.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) { Playback.next(MainActivity.this); refreshPlayer(); }
+                    });
+                    LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    nlp.setMargins(dp(Theme.PAD), dp(Theme.S3), dp(Theme.PAD), 0);
+                    col.addView(nxt, nlp);
+                }
+            } catch (Throwable ignored) { }
+
             ScrollView sc = new ScrollView(this);
             sc.setFillViewport(true);
             sc.addView(col);
@@ -2627,6 +2806,23 @@ public class MainActivity extends Activity {
                 swap(box);
                 return;
             }
+
+            LinearLayout hero = new LinearLayout(this);
+            hero.setOrientation(LinearLayout.VERTICAL);
+            hero.setBackground(Shapes.header(this, Theme.RADIUS_CARD));
+            int hp = dp(Theme.S4);
+            hero.setPadding(hp, hp, hp, hp);
+            TextView hname = Components.text(this, r.name, Theme.T22, Color.WHITE, Theme.W_BOLD);
+            TextView hsub = Components.text(this, sub, Theme.T12, 0xCCFFFFFF, Theme.W_REGULAR);
+            hero.addView(hname);
+            LinearLayout.LayoutParams hslp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hslp.topMargin = dp(4);
+            hero.addView(hsub, hslp);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hlp.setMargins(dp(Theme.PAD), dp(Theme.S3), dp(Theme.PAD), 0);
+            box.addView(hero, hlp);
 
             TextView playAll = Components.primaryButton(this, "تشغيل الكل");
             playAll.setOnClickListener(new View.OnClickListener() {
