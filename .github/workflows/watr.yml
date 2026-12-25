@@ -104,9 +104,9 @@ jobs:
         shell: pwsh
         run: |
           $cfg = Get-Content ../installer/watr.json -Raw | ConvertFrom-Json
-          $cfg.version = "$env:VERSION_NAME-test-${{ github.run_number }}"
+          $cfg.version = "$env:VERSION_NAME"
           $cfg | ConvertTo-Json -Depth 5 | Out-File -Encoding utf8 dist/watr.json
-          $out = "dist/Watr-Setup-$env:VERSION_NAME-test-${{ github.run_number }}.exe"
+          $out = "dist/Watr-Setup-$env:VERSION_NAME.exe"
           ../toolkit/ElgonadySetupBuilder.exe --template ../toolkit/ElgonadySetup.exe --payload dist/payload.7z --config dist/watr.json --icon ../icon-512.png --out $out
           if (-not (Test-Path $out)) { throw "installer not produced" }
           Get-Item $out | Select-Object Name, Length
@@ -115,7 +115,7 @@ jobs:
         shell: pwsh
         run: |
           # المثبت تطبيق GUI: Start-Process -Wait بيعلّق، فبنستنى ظهور الصورة وبعدين نقفل العملية
-          $exe = "dist/Watr-Setup-$env:VERSION_NAME-test-${{ github.run_number }}.exe"
+          $exe = "dist/Watr-Setup-$env:VERSION_NAME.exe"
           $p = Start-Process -FilePath $exe -ArgumentList "--screenshot","dist/installer-window.png" -PassThru
           $deadline = (Get-Date).AddSeconds(120)
           while ((Get-Date) -lt $deadline -and -not (Test-Path dist/installer-window.png)) { Start-Sleep -Milliseconds 500 }
@@ -128,7 +128,7 @@ jobs:
         shell: pwsh
         run: |
           $target = Join-Path $env:TEMP "WatrSetupTest"
-          $exe = "dist/Watr-Setup-$env:VERSION_NAME-test-${{ github.run_number }}.exe"
+          $exe = "dist/Watr-Setup-$env:VERSION_NAME.exe"
           $p = Start-Process -FilePath $exe -ArgumentList "--silent-install",$target -PassThru
           if (-not $p.WaitForExit(600000)) { throw "التثبيت ما خلصش في ١٠ دقايق" }
           if ($p.ExitCode -ne 0) { throw "silent install failed with $($p.ExitCode)" }
@@ -154,7 +154,7 @@ jobs:
 
   release:
     needs: [android, windows]
-    if: inputs.publish == true
+    if: github.event_name == 'push' || inputs.publish == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -174,12 +174,14 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.v.outputs.name }}
-          name: وتر ${{ steps.v.outputs.name }}
+          name: وتر ${{ steps.v.outputs.name }} (بناء ${{ github.run_number }})
           body: |
             نسخة جديدة من وتر: أندرويد + ويندوز.
 
+            بناء رقم ${{ github.run_number }}.
+
             - أندرويد: Watr.apk (نفس الحزمة com.elgonady.watr، تُثبّت فوق القديمة)
-            - ويندوز: Watr-Setup (مثبّت) و Watr-Portable (من غير تثبيت)
+            - ويندوز: Watr-Setup.exe — مثبت: اختصار على سطح المكتب وفي قائمة ابدأ، وتسجيل في «إضافة وإزالة البرامج».
           files: |
             out/Watr.apk
             out/*.exe
