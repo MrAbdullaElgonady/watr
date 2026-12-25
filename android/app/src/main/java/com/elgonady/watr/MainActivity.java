@@ -1828,7 +1828,7 @@ public class MainActivity extends Activity {
                 new Runnable() {
                     @Override public void run() { loadLibrary(); toast("بيدوّر على ملفات..."); }
                 },
-                new Runnable() { @Override public void run() { prefs().edit().remove("upd_ignore").apply(); checkUpdate(); } }
+                new Runnable() { @Override public void run() { prefs().edit().remove("upd_until").remove("upd_until_tag").putInt("upd_count", 0).apply(); checkUpdate(); } }
         };
         sheet("وتر", opts, acts);
     }
@@ -2979,7 +2979,9 @@ public class MainActivity extends Activity {
         Updater.check(this, false, new Updater.Result() {
             @Override public void on(Updater.Info info, String error) {
                 if (info == null) return;
-                if (info.tag != null && info.tag.equals(prefs().getString("upd_ignore", ""))) return;
+                long until = prefs().getLong("upd_until", 0L);
+                String untilTag = prefs().getString("upd_until_tag", "");
+                if (until > System.currentTimeMillis() && info.tag != null && info.tag.equals(untilTag)) return;
                 showBanner(info);
             }
         });
@@ -3010,7 +3012,7 @@ public class MainActivity extends Activity {
             primary.setPadding(dp(16), dp(13), dp(16), dp(13));
             card.addView(primary);
 
-            final TextView later = Ui.label(this, "تجاهل التحديث دلوقتي", 14, Ui.sub(), true);
+            final TextView later = Ui.label(this, "بعدين", 14, Ui.sub(), true);
             later.setGravity(Gravity.CENTER);
             later.setPadding(dp(16), dp(12), dp(16), dp(6));
             card.addView(later);
@@ -3018,9 +3020,17 @@ public class MainActivity extends Activity {
             later.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     try {
-                        prefs().edit().putString("upd_ignore", info.tag == null ? "" : info.tag).apply();
+                        int count = prefs().getInt("upd_count", 0) + 1;
+                        if (count >= 3) {
+                            prefs().edit().remove("upd_until").remove("upd_until_tag").putInt("upd_count", 0).apply();
+                        } else {
+                            prefs().edit()
+                                    .putLong("upd_until", System.currentTimeMillis() + 3L * 24 * 3600_000L)
+                                    .putString("upd_until_tag", info.tag == null ? "" : info.tag)
+                                    .putInt("upd_count", count).apply();
+                        }
                         banner.setVisibility(View.GONE);
-                        toast("هتلاقي «تحديث التطبيق» في القائمة فوق");
+                        toast("تمام — هنفكرك بعد كام يوم. أو من «تحديث التطبيق» في القائمة");
                     } catch (Throwable ignored) { }
                 }
             });
@@ -3774,5 +3784,6 @@ public class MainActivity extends Activity {
         }
     }
 }
+
 
 

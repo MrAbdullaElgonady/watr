@@ -30,7 +30,7 @@ final class Updater {
     /** المصدر الأساسي: ملف JSON على موقع وتر. */
     static final String SITE = "https://elgonady.com/downloads/watr-version.json";
     /** الاحتياطي: آخر إصدار على GitHub. */
-    static final String API = "https://api.github.com/repos/MrAbdullaElgonady/watr/releases/latest";
+    static final String API = "https://api.github.com/repos/MrAbdullaElgonady/watr/releases?per_page=20";
     /** صفحة التطبيق اللي بتتفتح لو التثبيت التلقائي مش ممكن. */
     static final String PAGE = "https://elgonady.com/watr/";
 
@@ -97,25 +97,104 @@ final class Updater {
         return false;
     }
 
-    /** بيفحص مرة كل 24 ساعة إلا لو force. لو مفيش نت بيرجع بهدوء. */
+    /** فحص كل 12 ساعة. لو الفحص فشل، بنستنى 6 ساعات وبعدها نحاول تاني. */
     static void check(final Context ctx, final boolean force, final Result cb) {
         final Context c = ctx.getApplicationContext();
-        if (!force && System.currentTimeMillis() - sp(c).getLong("last", 0) < 24L * 3600_000L) {
+        long last = sp(c).getLong("last", 0);
+        if (!force && System.currentTimeMillis() - last < 12L * 3600_000L) {
             final Info ci = cached(c);
             H.post(new Runnable() { @Override public void run() { cb.on(ci, null); } });
             return;
         }
         new Thread(new Runnable() {
             @Override public void run() {
-                Info found = fromSite(c);
-                if (found == null) found = fromGitHub(c);
+                Info found = fromGitHub(c);
+                boolean ok = found != null || sp(c).getBoolean("ok", false);
+                if (found == null) found = fromSite(c);
+                if (found != null) ok = true;
+                sp(c).edit().putLong("last", System.currentTimeMillis() - (ok ? 0L : 6L * 3600_000L))
+                        .putBoolean("ok", ok).apply();
                 final Info f = found;
                 H.post(new Runnable() { @Override public void run() { cb.on(f, null); } });
             }
         }, "watr-update").start();
     }
 
-    /** المصدر الأساسي: https://elgonady.com/downloads/watr-version.json */
+    /** رابط آمن بس: github.com أو objects.githubusercontent.com. */
+    static boolean safeUrl(String u) {
+        try {
+            if (u == null) return false;
+            java.net.URL url = new java.net.URL(u);
+            if (!"https".equalsIgnoreCase(url.getProtocol())) return false;
+            String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.US);
+            return host.equals("github.com")
+                    || host.equals("objects.githubusercontent.com")
+                    || host.equals("api.github.com");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** المصدر الأساسي: قائمة إصدارات GitHub — أول إصدار أحدث من اللي عندنا وفيه APK. */
+    private static Info fromGitHub(Context c) {
+        try {
+            HttpURLConnection h = (HttpURLConnection) new URL(API).openConnection();
+            h.setConnectTimeout(8000);
+            h.setReadTimeout(10000);
+            h.setRequestProperty("Accept", "application/vnd.github+json");
+            h.setRequestProperty("User-Agent", "Watr");
+            if (h.getResponseCode() != 200) return null;
+            JSONArray list = new JSONArray(readAll(h.getInputStream()));
+            int mine = myCode(c);
+            String bestTag = null;
+            String bestUrl = null;
+            String bestNotes = "";
+            long bestSize = 0;
+            int bestCode = -1;
+            for (int r = 0; r < list.length(); r++) {
+                JSONObject rel = list.optJSONObject(r);
+                if (rel == null) continue;
+                String tag = rel.optString("tag_name", "");
+                if (!tag.startsWith("v1.0.")) continue;
+                int code = 0;
+                try { code = 1000 + Integer.parseInt(tag.substring(tag.lastIndexOf('.') + 1)); }
+                catch (Throwable ignored) { continue; }
+                if (code <= mine || code <= bestCode) continue;
+                JSONArray as = rel.optJSONArray("assets");
+                String url = null;
+                long size = 0;
+                for (int i = 0; as != null && i < as.length(); i++) {
+                    JSONObject a = as.getJSONObject(i);
+                    String name = a.optString("name", "");
+                    if (name.endsWith(".apk")) {
+                        String u = a.optString("browser_download_url", "");
+                        if (safeUrl(u)) { url = u; size = a.optLong("size"); }
+                        break;
+                    }
+                }
+                if (url == null) continue;
+                bestCode = code;
+                bestTag = tag;
+                bestUrl = url;
+                bestSize = size;
+                bestNotes = rel.optString("body", "");
+            }
+            if (bestUrl == null) return null;
+            sp(c).edit().putString("tag", bestTag).putString("notes", bestNotes)
+                    .putString("url", bestUrl).putLong("size", bestSize)
+                    .putLong("pub", System.currentTimeMillis()).apply();
+            Info i = new Info();
+            i.tag = bestTag;
+            i.notes = bestNotes;
+            i.apkUrl = bestUrl;
+            i.size = bestSize;
+            return i;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** احتياطي: ملف النسخة على الموقع لو GitHub مش راد. */
     private static Info fromSite(Context c) {
         try {
             HttpURLConnection h = (HttpURLConnection) new URL(SITE).openConnection();
@@ -129,59 +208,19 @@ final class Updater {
             if (version.isEmpty()) return null;
             int code = j.optInt("code", 0);
             String apk = j.optString("apk", "").trim();
+            if (!safeUrl(apk)) return null;
             long size = j.optLong("size", 0);
             String notes = j.optString("notes", "");
             String tag = version.startsWith("v") ? version : "v" + version;
-            sp(c).edit().putLong("last", System.currentTimeMillis())
-                    .putString("tag", tag).putString("notes", notes)
-                    .putString("url", apk).putLong("size", size)
-                    .putLong("pub", System.currentTimeMillis()).apply();
-            if (apk.isEmpty()) return null;
             boolean newer = code > 0 ? code > myCode(c) : isNewerName(c, version);
             if (!newer) return null;
+            sp(c).edit().putString("tag", tag).putString("notes", notes)
+                    .putString("url", apk).putLong("size", size)
+                    .putLong("pub", System.currentTimeMillis()).apply();
             Info i = new Info();
             i.tag = tag;
             i.notes = notes;
             i.apkUrl = apk;
-            i.size = size;
-            return i;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    /** الاحتياطي: آخر إصدار على GitHub لو الموقع مش راد. */
-    private static Info fromGitHub(Context c) {
-        try {
-            HttpURLConnection h = (HttpURLConnection) new URL(API).openConnection();
-            h.setConnectTimeout(8000);
-            h.setReadTimeout(10000);
-            h.setRequestProperty("Accept", "application/vnd.github+json");
-            h.setRequestProperty("User-Agent", "Watr");
-            if (h.getResponseCode() != 200) return null;
-            JSONObject j = new JSONObject(readAll(h.getInputStream()));
-            String tag = j.getString("tag_name");
-            long pub = parseDate(j.optString("published_at"));
-            JSONArray as = j.optJSONArray("assets");
-            String url = null;
-            long size = 0;
-            for (int i = 0; as != null && i < as.length(); i++) {
-                JSONObject a = as.getJSONObject(i);
-                if (a.optString("name").endsWith(".apk")) {
-                    url = a.getString("browser_download_url");
-                    size = a.optLong("size");
-                    break;
-                }
-            }
-            sp(c).edit().putLong("last", System.currentTimeMillis()).putString("tag", tag)
-                    .putString("notes", j.optString("body", ""))
-                    .putString("url", url == null ? "" : url)
-                    .putLong("size", size).putLong("pub", pub).apply();
-            if (url == null || !isNewer(c, tag, pub)) return null;
-            Info i = new Info();
-            i.tag = tag;
-            i.notes = j.optString("body", "");
-            i.apkUrl = url;
             i.size = size;
             return i;
         } catch (Throwable ignored) {
@@ -309,3 +348,4 @@ final class Updater {
         }
     }
 }
+
