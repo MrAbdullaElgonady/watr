@@ -36,13 +36,27 @@ final class Updater {
 
     static final Handler H = new Handler(Looper.getMainLooper());
 
-    static class Info { public String tag, notes, apkUrl; public long size; }
+    static class Info { public String tag, notes, apkUrl, sha256; public long size; }
     interface Result { void on(Info info, String error); }
     interface Progress { void on(int pct, File done, String error); }
 
     private Updater() { }
 
     static SharedPreferences sp(Context c) { return c.getSharedPreferences("upd", Context.MODE_PRIVATE); }
+
+    /** بياخد "sha256:abc…" أو "abc…" وبيرجع ٦٤ حرف hex صغيرة، أو null لو مش صالحة. */
+    static String normSha(String v) {
+        if (v == null) return null;
+        String t = v.trim().toLowerCase(Locale.US);
+        if (t.startsWith("sha256:")) t = t.substring(7);
+        return t.matches("[0-9a-f]{64}") ? t : null;
+    }
+
+    static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (int i = 0; i < b.length; i++) sb.append(String.format(Locale.US, "%02x", b[i]));
+        return sb.toString();
+    }
 
     static Info cached(Context c) {
         SharedPreferences p = sp(c);
@@ -53,7 +67,8 @@ final class Updater {
         i.notes = p.getString("notes", "");
         i.apkUrl = p.getString("url", "");
         i.size = p.getLong("size", 0);
-        return isNewer(c, i.tag, p.getLong("pub", 0)) ? i : null;
+        i.sha256 = p.getString("sha", null);
+        return (i.sha256 != null && safeUrl(i.apkUrl) && isNewer(c, i.tag, p.getLong("pub", 0))) ? i : null;
     }
 
     static long installTime(Context c) {
@@ -148,6 +163,7 @@ final class Updater {
             int mine = myCode(c);
             String bestTag = null;
             String bestUrl = null;
+            String bestSha = null;
             String bestNotes = "";
             long bestSize = 0;
             int bestCode = -1;
@@ -162,32 +178,36 @@ final class Updater {
                 if (code <= mine || code <= bestCode) continue;
                 JSONArray as = rel.optJSONArray("assets");
                 String url = null;
+                String sha = null;
                 long size = 0;
                 for (int i = 0; as != null && i < as.length(); i++) {
                     JSONObject a = as.getJSONObject(i);
                     String name = a.optString("name", "");
                     if (name.endsWith(".apk")) {
                         String u = a.optString("browser_download_url", "");
-                        if (safeUrl(u)) { url = u; size = a.optLong("size"); }
+                        if (safeUrl(u)) { url = u; size = a.optLong("size"); sha = normSha(a.optString("digest", "")); }
                         break;
                     }
                 }
                 if (url == null) continue;
+                if (sha == null) continue; // مفيش بصمة = مفيش تحديث
                 bestCode = code;
                 bestTag = tag;
                 bestUrl = url;
                 bestSize = size;
+                bestSha = sha;
                 bestNotes = rel.optString("body", "");
             }
             if (bestUrl == null) return null;
             sp(c).edit().putString("tag", bestTag).putString("notes", bestNotes)
-                    .putString("url", bestUrl).putLong("size", bestSize)
+                    .putString("url", bestUrl).putLong("size", bestSize).putString("sha", bestSha)
                     .putLong("pub", System.currentTimeMillis()).apply();
             Info i = new Info();
             i.tag = bestTag;
             i.notes = bestNotes;
             i.apkUrl = bestUrl;
             i.size = bestSize;
+            i.sha256 = bestSha;
             return i;
         } catch (Throwable ignored) {
             return null;
@@ -209,19 +229,22 @@ final class Updater {
             int code = j.optInt("code", 0);
             String apk = j.optString("apk", "").trim();
             if (!safeUrl(apk)) return null;
+            String sha = normSha(j.optString("sha256", ""));
+            if (sha == null) return null; // مفيش بصمة = مفيش تحديث
             long size = j.optLong("size", 0);
             String notes = j.optString("notes", "");
             String tag = version.startsWith("v") ? version : "v" + version;
             boolean newer = code > 0 ? code > myCode(c) : isNewerName(c, version);
             if (!newer) return null;
             sp(c).edit().putString("tag", tag).putString("notes", notes)
-                    .putString("url", apk).putLong("size", size)
+                    .putString("url", apk).putLong("size", size).putString("sha", sha)
                     .putLong("pub", System.currentTimeMillis()).apply();
             Info i = new Info();
             i.tag = tag;
             i.notes = notes;
             i.apkUrl = apk;
             i.size = size;
+            i.sha256 = sha;
             return i;
         } catch (Throwable ignored) {
             return null;
@@ -259,6 +282,9 @@ final class Updater {
                 for (int i = 0; old != null && i < old.length; i++) old[i].delete();
                 final File out = apkFile(c);
                 try {
+                    if (!safeUrl(info.apkUrl)) throw new Exception("دومين غير مسموح");
+                    if (info.sha256 == null) throw new Exception("مفيش بصمة");
+                    java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
                     HttpURLConnection h = (HttpURLConnection) new URL(info.apkUrl).openConnection();
                     h.setConnectTimeout(10000);
                     h.setReadTimeout(20000);
@@ -276,6 +302,7 @@ final class Updater {
                         while ((n = in.read(b)) > 0) {
                             fo.write(b, 0, n);
                             got += n;
+                            md.update(b, 0, n);
                             int pct = total > 0 ? (int) (got * 100 / total) : 0;
                             if (pct != last) {
                                 last = pct;
@@ -288,6 +315,7 @@ final class Updater {
                         try { fo.close(); } catch (Throwable ignored) { }
                     }
                     if (total > 0 && got < total) throw new Exception("short");
+                    if (!hex(md.digest()).equalsIgnoreCase(info.sha256)) throw new Exception("hash");
                     H.post(new Runnable() { @Override public void run() { cb.on(100, out, null); } });
                 } catch (Throwable e) {
                     out.delete();
