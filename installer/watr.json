@@ -1,0 +1,13 @@
+{
+  "id": "com.elgonady.watrdesktop",
+  "name": "وتر",
+  "tagline": "مشغّل صوت وفيديو عربي من ملفات جهازك، من غير حساب ولا إعلانات.",
+  "version": "1.0.44-test-1",
+  "publisher": "الجنيدي",
+  "installDirName": "Watr",
+  "entryPoint": "Watr.exe",
+  "shortcutName": "وتر",
+  "dataDir": "%APPDATA%\\watr-desktop",
+  "launchAfterInstall": true,
+  "removeDataPrompt": true
+}

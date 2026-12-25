@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'انشر الـrelease بعد المراجعة (سيبها فاضية للبناء والمراجعة بس)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -81,14 +86,75 @@ jobs:
       - name: Install
         working-directory: desktop
         run: npm install --no-audit --no-fund
-      - name: Build the installer
+      - name: Build the app folder (no NSIS)
         working-directory: desktop
-        run: npm run dist
+        shell: pwsh
+        run: |
+          npx electron-builder --win --dir --x64 --publish never
+          if (-not (Test-Path "dist/win-unpacked/Watr.exe")) { throw "Watr.exe not built" }
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -t7z -mx=9 dist/payload.7z ".\dist\win-unpacked\*" | Out-Null
+      - name: Get the setup toolkit
+        shell: pwsh
+        run: |
+          curl.exe -L -o toolkit.zip https://github.com/MrAbdullaElgonady/elgonady/releases/download/setup-v1.0.0/setup-toolkit.zip
+          Expand-Archive toolkit.zip -DestinationPath toolkit -Force
+          if (-not (Test-Path toolkit/ElgonadySetupBuilder.exe)) { throw "toolkit missing" }
+      - name: Build the branded installer
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $cfg = Get-Content ../installer/watr.json -Raw | ConvertFrom-Json
+          $cfg.version = "$env:VERSION_NAME-test-${{ github.run_number }}"
+          $cfg | ConvertTo-Json -Depth 5 | Out-File -Encoding utf8 dist/watr.json
+          $out = "dist/Watr-Setup-$env:VERSION_NAME-test-${{ github.run_number }}.exe"
+          ../toolkit/ElgonadySetupBuilder.exe --template ../toolkit/ElgonadySetup.exe --payload dist/payload.7z --config dist/watr.json --icon ../icon-512.png --out $out
+          if (-not (Test-Path $out)) { throw "installer not produced" }
+          Get-Item $out | Select-Object Name, Length
+      - name: Screenshot the installer window
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          # المثبت تطبيق GUI: Start-Process -Wait بيعلّق، فبنستنى ظهور الصورة وبعدين نقفل العملية
+          $exe = "dist/Watr-Setup-$env:VERSION_NAME-test-${{ github.run_number }}.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--screenshot","dist/installer-window.png" -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Get-Date) -lt $deadline -and -not (Test-Path dist/installer-window.png)) { Start-Sleep -Milliseconds 500 }
+          if ($p.HasExited) { "exit code = $($p.ExitCode)" } else { "لسه شغال بعد ما كتب الصورة — بنقفله"; $p.Kill(); $p.WaitForExit(10000) | Out-Null }
+          $log = Join-Path $env:TEMP "elgonady-setup.log"
+          if (Test-Path $log) { "---- setup log ----"; Get-Content $log }
+          if (-not (Test-Path dist/installer-window.png)) { throw "no screenshot" }
+      - name: Install and uninstall test
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:TEMP "WatrSetupTest"
+          $exe = "dist/Watr-Setup-$env:VERSION_NAME-test-${{ github.run_number }}.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--silent-install",$target -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "التثبيت ما خلصش في ١٠ دقايق" }
+          if ($p.ExitCode -ne 0) { throw "silent install failed with $($p.ExitCode)" }
+          foreach ($f in @("Watr.exe","Uninstall.exe","uninstall.json")) {
+            if (-not (Test-Path (Join-Path $target $f))) { throw "missing $f" }
+          }
+          $lnk = Join-Path $env:USERPROFILE "Desktop\وتر.lnk"
+          if (-not (Test-Path $lnk)) { throw "desktop shortcut missing" }
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Watr"
+          if (-not (Test-Path $key)) { throw "uninstall key missing" }
+          $v = Get-ItemProperty $key
+          if ($v.DisplayName -ne "وتر") { throw "wrong DisplayName: $($v.DisplayName)" }
+          Start-Process -FilePath (Join-Path $target "Uninstall.exe") -ArgumentList "--quiet" -Wait
+          Start-Sleep -Seconds 6
+          if (Test-Path $target) { throw "install dir still there" }
+          if (Test-Path $key) { throw "uninstall key still there" }
+          if (Test-Path $lnk) { throw "shortcut still there" }
+          "watr install/uninstall ok"
       - uses: actions/upload-artifact@v4
         with: { name: watr-windows, path: 'desktop/dist/*.exe', retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: watr-installer-preview, path: 'desktop/dist/installer-window.png', retention-days: 14 }
 
   release:
     needs: [android, windows]
+    if: inputs.publish == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
