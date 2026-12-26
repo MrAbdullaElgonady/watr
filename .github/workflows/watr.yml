@@ -96,7 +96,7 @@ jobs:
       - name: Get the setup toolkit
         shell: pwsh
         run: |
-          curl.exe -L -o toolkit.zip https://github.com/MrAbdullaElgonady/elgonady/releases/download/setup-v1.0.1/setup-toolkit.zip
+          curl.exe -L -o toolkit.zip https://github.com/MrAbdullaElgonady/elgonady/releases/download/setup-v1.0.2/setup-toolkit.zip
           Expand-Archive toolkit.zip -DestinationPath toolkit -Force
           if (-not (Test-Path toolkit/ElgonadySetupBuilder.exe)) { throw "toolkit missing" }
       - name: Build the branded installer
@@ -154,7 +154,7 @@ jobs:
 
   release:
     needs: [android, windows]
-    if: github.event_name == 'push' || inputs.publish == true
+    if: inputs.publish == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
