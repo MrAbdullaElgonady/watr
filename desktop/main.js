@@ -127,13 +127,13 @@ function isNewer(candidate, current) {
 
 const UPDATE_SITE = 'https://elgonady.com/downloads/watr-version.json';
 
-/** المصدر الأساسي: ملف صغير على موقع وتر. */
 /** بياخد "sha256:abc…" أو "abc…" وبيرجع ٦٤ حرف hex صغيرة، أو null لو مش صالحة. */
 function normSha(v) {
   const s = String(v || '').trim().toLowerCase().replace(/^sha256:/, '');
   return /^[0-9a-f]{64}$/.test(s) ? s : null;
 }
 
+/** المصدر الأساسي: ملف صغير على موقع وتر. */
 async function checkSiteUpdate() {
   try {
     // كاسر كاش: نفس الملف بيتغيّر في مكانه مع كل إصدار
