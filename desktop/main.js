@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell } = requ
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { Readable } = require('stream');
 
@@ -126,19 +127,34 @@ function isNewer(candidate, current) {
 
 const UPDATE_SITE = 'https://elgonady.com/downloads/watr-version.json';
 
+/** بياخد "sha256:abc…" أو "abc…" وبيرجع ٦٤ حرف hex صغيرة، أو null لو مش صالحة. */
+function normSha(v) {
+  const s = String(v || '').trim().toLowerCase().replace(/^sha256:/, '');
+  return /^[0-9a-f]{64}$/.test(s) ? s : null;
+}
+
 /** المصدر الأساسي: ملف صغير على موقع وتر. */
 async function checkSiteUpdate() {
   try {
-    const res = await net.fetch(UPDATE_SITE, { headers: { 'User-Agent': 'Watr', 'Cache-Control': 'no-cache' } });
+    // كاسر كاش: نفس الملف بيتغيّر في مكانه مع كل إصدار
+    const res = await net.fetch(UPDATE_SITE + '?t=' + Date.now(), { headers: { 'User-Agent': 'Watr', 'Cache-Control': 'no-cache' } });
     if (!res.ok) return null;
     const j = await res.json();
     const version = String(j.version || '').replace(/^v/, '').trim();
     if (!version) return null;
     const tag = 'v' + version;
     if (!isNewer(tag, app.getVersion())) return null;
-    const url = String(j.windows || '').trim();
+    // windows في ملف الإصدارات كائن فيه url و sha256 و size — مش نص
+    const w = (j.windows && typeof j.windows === 'object') ? j.windows : null;
+    const url = String((w && w.url) || '').trim();
     if (!url) return null;
-    return { tag: tag, url: url, size: Number(j.size || 0), notes: String(j.notes || '').slice(0, 400) };
+    return {
+      tag: tag,
+      url: url,
+      size: Number((w && w.size) || 0),
+      sha256: normSha(w && w.sha256),
+      notes: String((w && w.notes) || j.notes || '').slice(0, 400)
+    };
   } catch (e) {
     return null;
   }
@@ -157,7 +173,7 @@ async function checkUpdate() {
     if (!isNewer(tag, app.getVersion())) { sendUpdate({ type: 'upd', none: true }); return; }
     const asset = (rel.assets || []).find(function (a) { return /^Watr-Setup-.*\.exe$/i.test(a.name); });
     if (!asset) { sendUpdate({ type: 'upd', none: true }); return; }
-    updateInfo = { tag: tag, url: asset.browser_download_url, size: asset.size, notes: String(rel.body || '').slice(0, 400) };
+    updateInfo = { tag: tag, url: asset.browser_download_url, size: asset.size, sha256: normSha(asset.digest), notes: String(rel.body || '').slice(0, 400) };
     sendUpdate({ type: 'upd', tag: tag, notes: updateInfo.notes, size: updateInfo.size });
   } catch (e) {
     logLine('update check: ' + e);
@@ -187,7 +203,21 @@ async function downloadUpdate() {
       const pct = total ? Math.round(got * 100 / total) : 0;
       if (pct !== lastPct) { lastPct = pct; sendUpdate({ type: 'updProgress', pct: pct }); }
     }
-    fs.writeFileSync(dest, Buffer.concat(chunks));
+    const buf = Buffer.concat(chunks);
+    if (total && buf.length !== total) throw new Error('incomplete');
+    // مفيش بصمة = مفيش تثبيت: بنوجّه لصفحة التحميل
+    if (!updateInfo.sha256) {
+      sendUpdate({ type: 'updError', msg: 'مفيش بصمة للتحديث — بنفتحلك صفحة التحميل' });
+      try { shell.openExternal('https://elgonady.com/watr/'); } catch (_) {}
+      return;
+    }
+    const gotSha = crypto.createHash('sha256').update(buf).digest('hex');
+    if (gotSha !== updateInfo.sha256) {
+      try { if (fs.existsSync(dest)) fs.unlinkSync(dest); } catch (_) {}
+      sendUpdate({ type: 'updError', msg: 'الملف اللي اتحمّل مش سليم — التحديث اتلغى. نزّل النسخة من صفحة التحميل.' });
+      return;
+    }
+    fs.writeFileSync(dest, buf);
     updateFile = dest;
     sendUpdate({ type: 'updDone' });
   } catch (e) {
