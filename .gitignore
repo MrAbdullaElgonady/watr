@@ -12,3 +12,4 @@ android/out/
 android/libs/
 android/libs-res/
 android/local.properties
+android/app/src/main/assets/ui/
