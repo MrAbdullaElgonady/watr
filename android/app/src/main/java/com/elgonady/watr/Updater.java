@@ -217,7 +217,8 @@ final class Updater {
     /** احتياطي: ملف النسخة على الموقع لو GitHub مش راد. */
     private static Info fromSite(Context c) {
         try {
-            HttpURLConnection h = (HttpURLConnection) new URL(SITE).openConnection();
+            // كاسر كاش: نفس الملف بيتغير في مكانه مع كل إصدار
+            HttpURLConnection h = (HttpURLConnection) new URL(SITE + "?t=" + System.currentTimeMillis()).openConnection();
             h.setConnectTimeout(8000);
             h.setReadTimeout(10000);
             h.setRequestProperty("User-Agent", "Watr");
