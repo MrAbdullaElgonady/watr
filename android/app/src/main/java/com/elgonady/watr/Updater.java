@@ -144,7 +144,9 @@ final class Updater {
             String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.US);
             return host.equals("github.com")
                     || host.equals("objects.githubusercontent.com")
-                    || host.equals("api.github.com");
+                    || host.equals("api.github.com")
+                    || host.equals("elgonady.com")
+                    || host.equals("www.elgonady.com");
         } catch (Throwable t) {
             return false;
         }
